@@ -1,0 +1,27 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Debug: Word Desktop",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "start:desktop", "--", "--app", "Word"],
+      "presentation": {
+        "clear": true,
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Stop Debug",
+      "type": "shell",
+      "command": "npm.cmd",
+      "args": ["run", "stop"],
+      "presentation": {
+        "clear": true,
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    }
+  ]
+}
