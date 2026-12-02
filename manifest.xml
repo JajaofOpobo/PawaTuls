@@ -6,7 +6,7 @@
   xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
   xsi:type="TaskPaneApp">
   <Id>3f4b2a10-7c1e-4d5a-9b3f-a1b2c3d4e5f6</Id>
-  <Version>1.1.0.0</Version>
+  <Version>1.1.0.2</Version>
   <ProviderName>Chambers</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="PawaTuls" />
@@ -741,6 +741,9 @@
         <bt:String id="PT.B.Tables.Resize150" DefaultValue="Images 150%" />
         <bt:String id="PT.B.Tables.Resize50" DefaultValue="Images 50%" />
         <bt:String id="PT.B.Tables.TextBoxes" DefaultValue="Text Boxes" />
+        <bt:String id="PT.B.Footnotes.Remove" DefaultValue="Remove Notes" />
+        <bt:String id="PT.B.Footnotes.Endnotes" DefaultValue="Remove Endnotes" />
+        <bt:String id="PT.B.Footnotes.EndToText" DefaultValue="Endnote to Text" />
         <bt:String id="PT.Review.Label" DefaultValue="Review Footnotes" />
         <bt:String id="PT.Tab.Label" DefaultValue="PawaTuls" />
         <bt:String id="PT.Tools.Label" DefaultValue="All Tools" />
@@ -786,11 +789,8 @@
         <bt:String id="PT.B.Tables.Resize50.Tip" DefaultValue="Scale all pictures to 50%." />
         <bt:String id="PT.B.Tables.TextBoxes.Tip" DefaultValue="Delete text boxes and content." />
         <bt:String id="PT.Review.Tip" DefaultValue="Review and convert pasted footnotes." />
-        <bt:String id="PT.B.Footnotes.Remove" DefaultValue="Remove Notes" />
         <bt:String id="PT.B.Footnotes.Remove.Tip" DefaultValue="Remove all genuine footnotes (confirms first)." />
-        <bt:String id="PT.B.Footnotes.Endnotes" DefaultValue="Remove Endnotes" />
         <bt:String id="PT.B.Footnotes.Endnotes.Tip" DefaultValue="Remove all genuine endnotes (confirms first)." />
-        <bt:String id="PT.B.Footnotes.EndToText" DefaultValue="Endnote to Text" />
         <bt:String id="PT.B.Footnotes.EndToText.Tip" DefaultValue="Convert endnotes to text (confirms first)." />
         <bt:String id="PT.Tools.Tip" DefaultValue="Open numbering, profiles and audit tools." />
       </bt:LongStrings>
