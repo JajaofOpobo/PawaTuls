@@ -171,7 +171,7 @@ function check(name, fn) {
 
 // ─── converter pure helpers ────────────────────────────────────────────────
 {
-  const { findBlockParagraphIndices, locateBlock, resolveMarkerParagraph } = load("footnotes/converter.ts");
+  const { findBlockParagraphIndices, locateBlock, resolveMarkerParagraph, separatorForDeletion } = load("footnotes/converter.ts");
   check("converter: block spans delete fully", () => {
     const texts = ["Body", "1. First note", "continued note", "Body middle", "2. Second"];
     const idx = findBlockParagraphIndices(texts, [
@@ -198,6 +198,15 @@ function check(name, fn) {
     assert.strictEqual(resolveMarkerParagraph(texts, match), 1);
     const nomatch = { marker: { number: 9, pattern: "bracketed", paragraphIndex: 0, contextBefore: "zzz", contextAfter: "zzz" }, block: { number: 9, text: "N", paragraphIndex: 9 } };
     assert.strictEqual(resolveMarkerParagraph(texts, nomatch), -1);
+  });
+  check("converter: separator removed only when note area empties", () => {
+    assert.strictEqual(separatorForDeletion(["Body", "-----", "1. Note", "2. Note", ""], [3, 2]), 1);
+    assert.strictEqual(separatorForDeletion(["Body", "-----", "", "1. Note"], [3]), 1);
+    // Unconverted note after the separator keeps the divider.
+    assert.strictEqual(separatorForDeletion(["Body", "-----", "1. Note", "2. Note"], [2]), null);
+    // A normal body paragraph above the blocks is never treated as separator.
+    assert.strictEqual(separatorForDeletion(["Body", "1. Note"], [1]), null);
+    assert.strictEqual(separatorForDeletion(["Body", "-----", "1. Note"], []), null);
   });
 }
 

@@ -2470,11 +2470,16 @@ convert nothing new (idempotent).
 
 ---
 
-## APPENDIX K: RIBBON-FIRST UX (NO TASK PANES)
+## APPENDIX K: RIBBON-FIRST UX (HISTORICAL; SEE APPENDIX M)
 
 Decision: PawaTuls lives in its ribbon tab (KuTools-like arrangement,
 independent implementation). Task panes are out — the task pane is a slim
 launcher fallback (manifest requires a SourceLocation).
+
+**Superseded in part by Appendix M:** Office dialog pages cannot call
+`Word.run` (they may only use `messageParent`/`isSetSupported`). Document
+workflows therefore moved to task panes; the ribbon-first rule still governs
+how users reach them.
 
 - **CustomTab `PawaTuls.Tab`** (manifest): groups Format / Insert / Select /
   Profiles / Footnotes, mirroring the KuTools menu arrangement (Select, Insert,
@@ -2483,10 +2488,10 @@ launcher fallback (manifest requires a SourceLocation).
   (formatting, selects, inserts, builtin profiles); destructive whole-document
   operations live in dialogs with confirmation and are never headless ribbon
   actions. All 36 function names cross-checked manifest↔commands.
-- **Dialogs** (`src/dialogs/`, `displayDialogAsync`): `footnote-dialog`
-  (full FootnotePanel: scan/review/manage) and `tools-dialog` (full
-  FormattingPanel: all sections incl. numbering audit, profiles, remove with
-  confirms). Same components, same validation, local error banners.
+- **Dialogs (historical):** `footnote-dialog` and `tools-dialog` originally
+  hosted FootnotePanel/FormattingPanel, but Office dialogs cannot call
+  `Word.run`; both pages were removed in Appendix M. Only `confirm-dialog`
+  remains, because it only calls `messageParent`.
 - Scan-failure hardening: step-labeled scan phases (banner names the step) +
   canonical whole-object font loads (nav-path collection loads proved
   unreliable across builds).
@@ -2517,11 +2522,50 @@ resize presets (50/100/150), footnote review/manage/convert, insertion log.
 
 **Ribbon tab groups (flat buttons):** Format (collapse, ordinals, LF→PM, PM→LB,
 field→text, list→text), Cleanup (8), Breaks (4), Tables (7 incl. resize
-presets), References (3), Profiles (3 builtins), Select (5), Tools (dialog:
-numbering + profiles), Footnotes (review dialog). Confirm flow for all 25
-destructive buttons; headless failures stay silent by design (dialogs report).
+presets), References (3), Profiles (3 builtins), Select (5), Tools (task pane:
+numbering + profiles), Footnotes (review task pane). Confirm flow for all 25
+destructive buttons; headless failures stay silent by design (confirmed runs
+report through the task pane).
 
-**Dialogs:** footnote-dialog (review/manage), tools-dialog (NumberingSection +
-ProfilesSection), confirm-dialog (generic message → confirm/cancel).
-Task pane remains a slim launcher fallback. Phases 16/32/34/36/38/39/40 UI
-text is superseded by this appendix; module phases stand.
+**Surfaces:** footnote/tools document work runs in task panes opened by
+`ShowTaskpane` (Appendix M); confirm-dialog remains a generic
+`displayDialogAsync` message → confirm/cancel page. Phases 16/32/34/36/38/39/40
+UI text is superseded by this appendix; module phases stand.
+
+---
+
+## APPENDIX M: DIALOG LIMIT → TASK PANES FOR DOCUMENT WORK
+
+**Finding (2026-12-02):** `displayDialogAsync` pages cannot call `Word.run`.
+Office's dialog runtime exposes only `messageParent` and
+`requirements.isSetSupported`; any document operation throws `AccessDenied`.
+The footnote dialog failed at its first `context.sync()` for this reason, not
+because of document permissions.
+
+**Architecture:**
+
+- Ribbon **Review Footnotes** and **Tools** use `ShowTaskpane` with distinct
+  `TaskpaneId`s (`PawaTuls.FootnotesPane`, `PawaTuls.ToolsPane`) and
+  `?tab=footnotes` / `?tab=tools` URLs.
+- `src/taskpane/components/App.tsx` hosts three views (home, footnotes, tools).
+  Footnotes renders `FootnotePanel`; tools renders `NumberingSection` +
+  `ProfilesSection` with a local toaster and error banner. This keeps every
+  `Word.run` call in a supported surface.
+- `confirm-dialog` stays a dialog: it only renders a message and calls
+  `messageParent("confirm"|"cancel")`. The parent ribbon command runs the
+  destructive operation after confirmation; `event.completed()` fires when the
+  dialog closes, not immediately after opening.
+- Removed the broken `footnote-dialog`/`tools-dialog` pages, their webpack
+  entries, and the unused `PT.FormatUrl` manifest resource.
+- Manifest version: `1.1.0.3`.
+
+**Validated in Word (2026-12-02):**
+
+- Scan on a clean document with pasted superscript citations found 2 matches,
+  0 unmatched, 0 orphaned, both high confidence with correct note text.
+- Convert Selected created 2 genuine Word footnotes (`First footnote text.`,
+  `Second footnote text.`), removed both source note paragraphs and the
+  `-----` separator, and left only the body sentences + trailing paragraph.
+- Remove Notes ribbon button opened the confirmation dialog with the exact
+  warning; Cancel closed it and the 2 footnotes remained. No headless run.
+- `tsc --noEmit`, `eslint src`, and 23 smoke suites pass; manifest validates.

@@ -242,25 +242,6 @@ function selectPicturesBtn(event: Office.AddinCommands.Event): void {
 
 Office.actions.associate("selectPicturesBtn", selectPicturesBtn);
 
-function openToolsDialog(event: Office.AddinCommands.Event): void {
-  Office.context.ui.displayDialogAsync(
-    "https://localhost:3000/tools-dialog.html",
-    { height: 70, width: 40 },
-    () => event.completed()
-  );
-}
-
-function openFootnoteDialog(event: Office.AddinCommands.Event): void {
-  Office.context.ui.displayDialogAsync(
-    "https://localhost:3000/footnote-dialog.html",
-    { height: 70, width: 50 },
-    () => event.completed()
-  );
-}
-
-Office.actions.associate("openToolsDialog", openToolsDialog);
-Office.actions.associate("openFootnoteDialog", openFootnoteDialog);
-
 function footnotesRemoveBtn(event: Office.AddinCommands.Event): void {
   void confirmAndRun(event, "Remove ALL genuine footnotes in the document?", () => removeFootnotes());
 }

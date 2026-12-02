@@ -6,7 +6,7 @@
   xmlns:ov="http://schemas.microsoft.com/office/taskpaneappversionoverrides"
   xsi:type="TaskPaneApp">
   <Id>3f4b2a10-7c1e-4d5a-9b3f-a1b2c3d4e5f6</Id>
-  <Version>1.1.0.2</Version>
+  <Version>1.1.0.3</Version>
   <ProviderName>Chambers</ProviderName>
   <DefaultLocale>en-US</DefaultLocale>
   <DisplayName DefaultValue="PawaTuls" />
@@ -492,7 +492,10 @@
                     <bt:Image size="32" resid="PT.I.tools-tools-32" />
                     <bt:Image size="80" resid="PT.I.tools-tools-80" />
                 </Icon>
-                <Action xsi:type="ExecuteFunction"><FunctionName>openToolsDialog</FunctionName></Action>
+                <Action xsi:type="ShowTaskpane">
+                  <TaskpaneId>PawaTuls.ToolsPane</TaskpaneId>
+                  <SourceLocation resid="PT.ToolsUrl" />
+                </Action>
               </Control>
             </Group>
             <Group id="PawaTuls.FootnoteGroup">
@@ -510,7 +513,10 @@
                     <bt:Image size="32" resid="PT.I.footnotes-review-32" />
                     <bt:Image size="80" resid="PT.I.footnotes-review-80" />
                 </Icon>
-                <Action xsi:type="ExecuteFunction"><FunctionName>openFootnoteDialog</FunctionName></Action>
+                <Action xsi:type="ShowTaskpane">
+                  <TaskpaneId>PawaTuls.FootnotesPane</TaskpaneId>
+                  <SourceLocation resid="PT.FootnotesUrl" />
+                </Action>
               </Control>
               <Control xsi:type="Button" id="PawaTuls.Footnotes.Remove">
                 <Label resid="PT.B.Footnotes.Remove" />
@@ -689,8 +695,8 @@
         <bt:Url id="GetStarted.LearnMoreUrl" DefaultValue="https://go.microsoft.com/fwlink/?LinkId=276812" />
         <bt:Url id="Commands.Url" DefaultValue="https://localhost:3000/commands.html" />
         <bt:Url id="Taskpane.Url" DefaultValue="https://localhost:3000/taskpane.html" />
-        <bt:Url id="PT.FormatUrl" DefaultValue="https://localhost:3000/taskpane.html?tab=format" />
         <bt:Url id="PT.FootnotesUrl" DefaultValue="https://localhost:3000/taskpane.html?tab=footnotes" />
+        <bt:Url id="PT.ToolsUrl" DefaultValue="https://localhost:3000/taskpane.html?tab=tools" />
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="GetStarted.Title" DefaultValue="PawaTuls has loaded. Use the PawaTuls tab on the ribbon." />

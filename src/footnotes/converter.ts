@@ -123,6 +123,35 @@ export function findBlockParagraphIndices(texts: string[], blocks: FootnoteBlock
   return [...new Set(found)].sort((a, b) => b - a);
 }
 
+/**
+ * Pure: choose the note-area separator (`-----`) for deletion. It is removed
+ * only when it sits directly above the removed blocks and nothing but removed
+ * or blank paragraphs follows it - an unconverted note after the separator
+ * keeps its divider. Returns the separator index, or null.
+ */
+export function separatorForDeletion(texts: string[], deleted: number[]): number | null {
+  if (deleted.length === 0) {
+    return null;
+  }
+  const removed = new Set(deleted);
+  const firstDeleted = Math.min(...deleted);
+  for (let i = firstDeleted - 1; i >= 0; i--) {
+    if (texts[i].trim() === "") {
+      continue;
+    }
+    if (!/^[-_]{3,}$/.test(texts[i].trim())) {
+      return null;
+    }
+    for (let j = i + 1; j < texts.length; j++) {
+      if (!removed.has(j) && texts[j].trim() !== "") {
+        return null;
+      }
+    }
+    return i;
+  }
+  return null;
+}
+
 async function convertMatches(
   matches: FootnoteMatch[]
 ): Promise<{ data?: ConversionResult; error?: string }> {
@@ -276,7 +305,9 @@ async function convertMatches(
       indices.push(...located);
     }
     const unique = [...new Set(indices)].sort((a, b) => b - a);
-    for (const idx of unique) {
+    const separator = separatorForDeletion(delTexts, unique);
+    const removals = separator === null ? unique : [...unique, separator].sort((a, b) => b - a);
+    for (const idx of removals) {
       delParas.items[idx].delete();
     }
     await context.sync();
@@ -338,7 +369,9 @@ export async function deleteFootnoteBlocks(
       indices.push(...located);
     }
     const unique = [...new Set(indices)].sort((a, b) => b - a);
-    for (const idx of unique) {
+    const separator = separatorForDeletion(texts, unique);
+    const removals = separator === null ? unique : [...unique, separator].sort((a, b) => b - a);
+    for (const idx of removals) {
       paras.items[idx].delete();
     }
     await context.sync();

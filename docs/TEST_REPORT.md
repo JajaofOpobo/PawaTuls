@@ -3,7 +3,7 @@
 Word build/bitness: recorded at manual-test time below.
 `tsc --noEmit`: clean (per-commit; use `node --max-old-space-size=8192` prefix —
 default-heap tsc OOMs on the office-js typings in this shell).
-`npm test`: 22 suites pass (tests/smoke.js, real assertions over transpiled
+`npm test`: 23 suites pass (tests/smoke.js, real assertions over transpiled
 pure modules — citations, matcher, converter helpers, numbering, profiles,
 ordinal + run-preserving rewrites).
 `npm run lint`: clean (flat `eslint.config.js`; v9 ignores `.eslintrc.json`).
@@ -63,6 +63,24 @@ Footnotes (footnotes-test.docx copy):
 - [ ] Real footnotes in Word footnote pane; rerun converts 0
 - [ ] Manual area override: select block region → re-match
 - [ ] Manage Notes on formatting-test copy: genuine footnote counted, removals work
+
+### Manual validation completed 2026-12-02
+
+- [x] `PawaTuls` tab renders on the sideload document and survives restart
+- [x] All 43 ribbon controls render; 9 groups; no duplicate IDs/functions
+- [x] Review Footnotes opens the task pane (dialogs cannot call `Word.run`)
+- [x] All Tools opens the task pane with Numbering (Selection/Document, Audit)
+  and Profiles (Court Body, Apply, Import/Export)
+- [x] Scan: 2 pasted superscript citations → 2 high-confidence matches, 0
+  unmatched, 0 orphaned; blank-document rescan returns 0 with no error
+- [x] Convert Selected: 2 genuine Word footnotes with correct text; source
+  paragraphs and `-----` separator removed; body left with 2 sentences
+- [x] Remove Notes ribbon button → confirmation dialog → Cancel leaves the
+  2 footnotes and body unchanged
+- [x] `tsc --noEmit`, `eslint src`, manifest validation, 23 smoke suites pass
+
+Still manual: bulk formatting/cleanup spot-checks, Remove/Endnote conversions,
+and the full fixture checklist above.
 
 Integrity (every destructive test): unrelated text/styles/lists/notes/fields/
 hyperlinks/tracked changes unchanged; semantic diff, never raw-ZIP equality.

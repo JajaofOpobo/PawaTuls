@@ -24,8 +24,6 @@ module.exports = async (env, options) => {
       polyfill: ["core-js/stable", "regenerator-runtime/runtime"],
       taskpane: "./src/taskpane/index.tsx",
       commands: "./src/commands/commands.ts",
-      "footnote-dialog": "./src/dialogs/footnote-dialog.tsx",
-      "tools-dialog": "./src/dialogs/tools-dialog.tsx",
       "confirm-dialog": "./src/dialogs/confirm-dialog.tsx",
     },
     output: {
@@ -71,16 +69,6 @@ module.exports = async (env, options) => {
         filename: "commands.html",
         template: "./src/commands/commands.html",
         chunks: ["polyfill", "commands"],
-      }),
-      new HtmlWebpackPlugin({
-        filename: "footnote-dialog.html",
-        template: "./src/dialogs/footnote-dialog.html",
-        chunks: ["polyfill", "footnote-dialog"],
-      }),
-      new HtmlWebpackPlugin({
-        filename: "tools-dialog.html",
-        template: "./src/dialogs/tools-dialog.html",
-        chunks: ["polyfill", "tools-dialog"],
       }),
       new HtmlWebpackPlugin({
         filename: "confirm-dialog.html",
@@ -135,6 +123,8 @@ module.exports = async (env, options) => {
       port: 3000,
       headers: {
         "Access-Control-Allow-Origin": "*",
+        // WebView2 otherwise reuses stale add-in bundles across restarts.
+        "Cache-Control": "no-store",
       },
       static: {
         directory: __dirname,
