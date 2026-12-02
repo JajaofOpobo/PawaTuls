@@ -168,7 +168,9 @@ async function convertMatches(
     }
     for (const entry of located) {
       const hits = scanParas.items[entry.paraIndex].search(literalFor(entry.match));
-      hits.load("text, font/superscript");
+      // Whole-object font load (canonical pattern): nav-path loads
+      // ("font/superscript") proved unreliable across Word builds in scanning.
+      hits.load("text, font");
       searches.push({ match: entry.match, hits: hits, paraIndex: entry.paraIndex });
     }
     await context.sync();

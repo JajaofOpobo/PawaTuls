@@ -34,16 +34,6 @@ export interface ScanData {
   citationSystems: CitationSystemCount[];
 }
 
-export interface ScanData {
-  markers: FootnoteMarker[];
-  blocks: FootnoteBlock[];
-  separatorFound: boolean;
-  separatorIndex: number;
-  scanStartTime: number;
-  existingFootnotes: number;
-  citationSystems: CitationSystemCount[];
-}
-
 const CONTEXT_CHARS = 80;
 
 function pushMarker(

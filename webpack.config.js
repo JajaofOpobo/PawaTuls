@@ -110,6 +110,12 @@ module.exports = async (env, options) => {
         Promise: ["es6-promise", "Promise"],
       }),
     ],
+    // Windows chokidar can crash scanning node_modules ("UNKNOWN: scandir");
+    // never watch dependencies. Static watch is disabled below for the same
+    // reason — webpack's own watcher handles every source asset we ship.
+    watchOptions: {
+      ignored: /node_modules/,
+    },
     // Cap minifier workers: jest-worker cloning OOMs on big bundles in this
     // environment — run terser in-process instead (slower, reliable).
     optimization: {
@@ -132,6 +138,8 @@ module.exports = async (env, options) => {
       },
       static: {
         directory: __dirname,
+        // Do not recursively watch the repo (node_modules chokidar crash).
+        watch: false,
       },
     };
   }
