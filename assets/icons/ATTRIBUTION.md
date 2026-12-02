@@ -6,6 +6,16 @@ All ribbon icons in this folder are rendered from **Fluent System Icons**:
 - License: MIT © Microsoft Corporation
 - Rendered at 16/32/80 px with `@resvg/resvg-js`; the source SVGs are not
   vendored. Names follow the ribbon control (`<group>-<suffix>-<size>.png`).
+- Group accents are applied to the rendered alpha masks: royal blue
+  (footnotes), navy (profiles), indigo (tools), teal (format), amber (cleanup),
+  slate (breaks), cyan (tables), purple (references), and green (select).
+  Destructive actions use red.
+
+## Add-in icon
+
+`assets/icon-*.png` are derived from the PawaTuls artwork supplied in
+`docs/Glossy Word Formatting Magic Icon.png`. The 16 px variant uses the
+document badge so it stays legible in compact ribbon and dialog surfaces.
 
 ## MIT License
 

@@ -1,5 +1,11 @@
 import React from "react";
-import { Link, MessageBar, MessageBarBody, MessageBarActions, Button } from "@fluentui/react-components";
+import {
+  Button,
+  MessageBar,
+  MessageBarActions,
+  MessageBarBody,
+  MessageBarTitle,
+} from "@fluentui/react-components";
 import { DismissRegular } from "@fluentui/react-icons";
 
 export interface ErrorBannerProps {
@@ -7,21 +13,22 @@ export interface ErrorBannerProps {
   onDismiss: () => void;
 }
 
-export function ErrorBanner({ message, onDismiss }: ErrorBannerProps): React.JSX.Element | null {
+export function ErrorBanner({
+  message,
+  onDismiss,
+}: ErrorBannerProps): React.JSX.Element | null {
   if (message === null) {
     return null;
   }
   return (
-    <MessageBar intent="error" layout="multiline">
+    <MessageBar className="pt-error" intent="error" layout="multiline">
       <MessageBarBody>
-        <MessageBarActions>
-          <Link onClick={onDismiss}>Dismiss</Link>
-        </MessageBarActions>
+        <MessageBarTitle>Something went wrong</MessageBarTitle>
         {message}
       </MessageBarBody>
       <MessageBarActions>
         <Button
-          aria-label="Dismiss"
+          aria-label="Dismiss error"
           appearance="transparent"
           icon={<DismissRegular />}
           onClick={onDismiss}

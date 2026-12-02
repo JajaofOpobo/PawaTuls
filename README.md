@@ -63,7 +63,8 @@ npm run build    # production build → dist/
 - [x] Appendix K - ribbon-first UX: KuTools-like tab, footnote/tools workspaces
 - [x] Appendix L - native-duplicate purge; flat-button ribbon; confirm dialogs
 - [x] Appendix M - document work moved to task panes (Office dialogs cannot run Word.run)
-- [ ] Phases 10–30 — feature modules, panels, testing, packaging
+- [x] Appendix N - six-group ribbon with menus; branded task-pane theme; new icon
+- [ ] Phases 10-30 - feature modules, panels, testing, packaging
 
 Note: `tsconfig.json` intentionally has no `noEmit` (webpack `ts-loader` needs emit;
 `npx tsc --noEmit` still works via CLI flag).

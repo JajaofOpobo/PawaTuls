@@ -1,5 +1,17 @@
 import React, { useState } from "react";
-import { Badge, Button, Radio, RadioGroup } from "@fluentui/react-components";
+import {
+  Badge,
+  Button,
+  Radio,
+  RadioGroup,
+} from "@fluentui/react-components";
+import {
+  ArrowSyncRegular,
+  CheckmarkCircleRegular,
+  SearchRegular,
+  TextBulletListSquareRegular,
+  WarningRegular,
+} from "@fluentui/react-icons";
 import {
   applyRepairPlan,
   auditNumbering,
@@ -16,7 +28,15 @@ export interface SectionProps {
   notify: (title: string) => void;
 }
 
-export function NumberingSection({ setError, notify }: SectionProps): React.JSX.Element {
+function issueLabel(issue: string): string {
+  const words = issue.replace(/-/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+export function NumberingSection({
+  setError,
+  notify,
+}: SectionProps): React.JSX.Element {
   const [numberScope, setNumberScope] = useState<"selection" | "document">("selection");
   const [numberItems, setNumberItems] = useState<NumberedParagraph[]>([]);
   const [numberIssues, setNumberIssues] = useState<NumberingIssue[]>([]);
@@ -35,96 +55,149 @@ export function NumberingSection({ setError, notify }: SectionProps): React.JSX.
     }
   }
 
+  async function handleAudit(): Promise<void> {
+    const result = await auditNumbering(numberScope);
+    if (result.error || !result.data) {
+      setError(result.error ?? "Audit failed.");
+      return;
+    }
+    setNumberItems(result.data.items);
+    setNumberIssues(result.data.issues);
+    setRepairPlan(null);
+    setAudited(true);
+  }
+
+  const nativeCount = numberItems.filter((i) => i.kind === "native").length;
+  const manualCount = numberItems.filter((i) => i.kind === "manual").length;
+
   return (
-    <div>
-      <h3>Numbering</h3>
-      <RadioGroup
-        value={numberScope}
-        onChange={(_, data) => setNumberScope(data.value as "selection" | "document")}
-        layout="horizontal"
-      >
-        <Radio value="selection" label="Selection" />
-        <Radio value="document" label="Document" />
-      </RadioGroup>
+    <section className="pt-card pt-card--tools">
+      <div className="pt-section-head">
+        <span className="pt-icon-chip pt-icon-chip--tools">
+          <TextBulletListSquareRegular />
+        </span>
+        <div>
+          <h2>Numbering</h2>
+          <p>Audit native and manual numbering, then repair what Word cannot.</p>
+        </div>
+      </div>
+
+      <div className="pt-field">
+        <span className="pt-field-label">Scope</span>
+        <RadioGroup
+          className="pt-segmented"
+          value={numberScope}
+          onChange={(_, data) =>
+            setNumberScope(data.value as "selection" | "document")
+          }
+          layout="horizontal"
+        >
+          <Radio value="selection" label="Selection" />
+          <Radio value="document" label="Document" />
+        </RadioGroup>
+      </div>
+
       <Button
-        onClick={() =>
-          void (async () => {
-            const result = await auditNumbering(numberScope);
-            if (result.error || !result.data) {
-              setError(result.error ?? "Audit failed.");
-              return;
-            }
-            setNumberItems(result.data.items);
-            setNumberIssues(result.data.issues);
-            setRepairPlan(null);
-            setAudited(true);
-          })()
-        }
+        appearance="primary"
+        icon={<SearchRegular />}
+        onClick={() => void handleAudit()}
       >
         Audit Numbering
       </Button>
+
       {audited && (
-        <div>
-          <p>
-            {numberItems.filter((i) => i.kind === "native").length} native,{" "}
-            {numberItems.filter((i) => i.kind === "manual").length} manually
-            numbered paragraph(s).
-          </p>
+        <div className="pt-results">
+          <div className="pt-stat-grid">
+            <div className="pt-stat pt-stat--brand">
+              <span className="pt-stat-value">{nativeCount}</span>
+              <span className="pt-stat-label">Native list items</span>
+            </div>
+            <div className="pt-stat pt-stat--warning">
+              <span className="pt-stat-value">{manualCount}</span>
+              <span className="pt-stat-label">Manual numbers</span>
+            </div>
+          </div>
+
           {numberIssues.length === 0 ? (
-            <p>No numbering issues found.</p>
+            <div className="pt-empty pt-empty--success">
+              <CheckmarkCircleRegular />
+              <p>No numbering issues found.</p>
+            </div>
           ) : (
-            <ul>
+            <ul className="pt-issue-list">
               {numberIssues.map((issue, i) => (
                 <li key={i}>
                   <Badge
                     appearance="filled"
-                    color={issue.issue === "mixed-style" || issue.issue === "orphan-level" ? "warning" : "danger"}
+                    color={
+                      issue.issue === "mixed-style" || issue.issue === "orphan-level"
+                        ? "warning"
+                        : "danger"
+                    }
+                    icon={<WarningRegular />}
                   >
-                    {issue.issue}
-                  </Badge>{" "}
-                  ¶{issue.paragraphIndex}: {issue.detail}
+                    {issueLabel(issue.issue)}
+                  </Badge>
+                  <span>
+                    Paragraph {issue.paragraphIndex}: {issue.detail}
+                  </span>
                 </li>
               ))}
             </ul>
           )}
-          <Button
-            onClick={() => {
-              setRepairPlan(previewRepair(numberIssues, numberItems));
-            }}
-          >
-            Preview Repair
-          </Button>
+
+          <div className="pt-actions">
+            <Button
+              appearance="secondary"
+              icon={<ArrowSyncRegular />}
+              onClick={() => {
+                setRepairPlan(previewRepair(numberIssues, numberItems));
+              }}
+            >
+              Preview Repair
+            </Button>
+          </div>
+
           {repairPlan !== null && (
-            <div>
+            <div className="pt-subcard">
               {repairPlan.edits.length === 0 ? (
-                <p>Nothing to repair (restarts and mixed styles need approval).</p>
+                <p className="pt-note">
+                  Nothing to repair. Restarts and mixed styles need manual approval.
+                </p>
               ) : (
-                <ul>
-                  {repairPlan.edits.map((e, i) => (
-                    <li key={i}>
-                      ¶{e.paragraphIndex}: {e.before} → {e.after}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {repairPlan.edits.length > 0 && (
-                <Button
-                  appearance="primary"
-                  onClick={() =>
-                    void runCount(
-                      applyRepairPlan(repairPlan, numberScope),
-                      "number(s) repaired"
-                    )
-                  }
-                >
-                  Apply Repair
-                </Button>
+                <>
+                  <h3>Repair preview</h3>
+                  <ul className="pt-repair-list">
+                    {repairPlan.edits.map((e, i) => (
+                      <li key={i}>
+                        <span className="pt-repair-index">{e.paragraphIndex}</span>
+                        <span className="pt-repair-before">{e.before}</span>
+                        <span aria-hidden="true">→</span>
+                        <span className="pt-repair-after">{e.after}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <Button
+                    appearance="primary"
+                    onClick={() =>
+                      void runCount(
+                        applyRepairPlan(repairPlan, numberScope),
+                        "number(s) repaired"
+                      )
+                    }
+                  >
+                    Apply Repair
+                  </Button>
+                </>
               )}
             </div>
           )}
-          <p>Native lists are managed by Word — never edited by repair.</p>
+
+          <p className="pt-note">
+            Native lists are managed by Word — repair never edits them.
+          </p>
         </div>
       )}
-    </div>
+    </section>
   );
 }

@@ -1,17 +1,28 @@
 import React, { useState } from "react";
 import {
+  Badge,
   Button,
   FluentProvider,
   Toast,
   ToastTitle,
   Toaster,
   useToastController,
-  webLightTheme,
 } from "@fluentui/react-components";
+import {
+  ArrowLeftRegular,
+  ArrowRightRegular,
+  BookRegular,
+  ChevronRightRegular,
+  InfoRegular,
+  ShieldRegular,
+  SparkleRegular,
+  WrenchRegular,
+} from "@fluentui/react-icons";
 import { FootnotePanel } from "./FootnotePanel";
 import { NumberingSection } from "./NumberingSection";
 import { ProfilesSection } from "./ProfilesSection";
 import { ErrorBanner } from "./shared/ErrorBanner";
+import { pawaLightTheme } from "../theme";
 
 /* global window */
 
@@ -57,38 +68,190 @@ export function App(): React.JSX.Element {
   }
 
   return (
-    <FluentProvider theme={webLightTheme}>
-      <Toaster toasterId={TOASTER_ID} />
-      <ErrorBanner message={error} onDismiss={() => setError(null)} />
-      {view === "home" && (
-        <div>
-          <h2>PawaTuls</h2>
-          <p>Use the PawaTuls tab on the ribbon, or open a workspace here:</p>
-          <Button appearance="primary" onClick={() => navigate("footnotes")}>
+    <FluentProvider theme={pawaLightTheme} className="pt-root">
+      <Toaster toasterId={TOASTER_ID} position="top-end" />
+      <div className="pt-app">
+        <header className="pt-appbar">
+          <div className="pt-brand">
+            <img
+              className="pt-brand-mark"
+              src="assets/icon-80.png"
+              alt=""
+              aria-hidden="true"
+            />
+            <div className="pt-brand-copy">
+              <span className="pt-brand-name">PawaTuls</span>
+              <span className="pt-brand-sub">Word formatting &amp; citations</span>
+            </div>
+          </div>
+          <Badge appearance="tint" color="success" size="small">
+            Word ready
+          </Badge>
+        </header>
+
+        <main className="pt-main">
+          <ErrorBanner message={error} onDismiss={() => setError(null)} />
+          {view === "home" && <Home navigate={navigate} />}
+          {view === "footnotes" && (
+            <div className="pt-workspace">
+              <WorkspaceHeader
+                title="Review Footnotes"
+                description="Scan pasted citations, verify each match, then convert approved notes into genuine Word footnotes."
+                icon={<BookRegular />}
+                tone="footnotes"
+                onBack={() => navigate("home")}
+              />
+              <FootnotePanel setError={setError} notify={notify} />
+            </div>
+          )}
+          {view === "tools" && (
+            <div className="pt-workspace">
+              <WorkspaceHeader
+                title="Formatting Tools"
+                description="Audit numbering and apply court-ready profiles without leaving the document."
+                icon={<WrenchRegular />}
+                tone="tools"
+                onBack={() => navigate("home")}
+              />
+              <NumberingSection setError={setError} notify={notify} />
+              <ProfilesSection setError={setError} notify={notify} />
+            </div>
+          )}
+        </main>
+
+        <footer className="pt-footer">
+          <span>PawaTuls</span>
+          <span aria-hidden="true">·</span>
+          <span>Chambers</span>
+        </footer>
+      </div>
+    </FluentProvider>
+  );
+}
+
+function Home({ navigate }: { navigate: (view: View) => void }): React.JSX.Element {
+  return (
+    <div className="pt-home">
+      <section className="pt-hero">
+        <div className="pt-hero-kicker">
+          <SparkleRegular />
+          PawaTuls for Word
+        </div>
+        <h1>Clean documents. Confident citations.</h1>
+        <p>
+          Convert pasted footnotes, apply court-ready formatting, and clean up
+          structure without leaving Word.
+        </p>
+        <div className="pt-hero-actions">
+          <Button
+            className="pt-hero-primary"
+            appearance="primary"
+            icon={<BookRegular />}
+            onClick={() => navigate("footnotes")}
+          >
             Review Footnotes
           </Button>
-          <Button onClick={() => navigate("tools")}>Formatting Tools</Button>
-        </div>
-      )}
-      {view === "footnotes" && (
-        <div>
-          <Button appearance="subtle" onClick={() => navigate("home")}>
-            Back
+          <Button
+            className="pt-hero-secondary"
+            appearance="secondary"
+            icon={<WrenchRegular />}
+            onClick={() => navigate("tools")}
+          >
+            Formatting Tools
           </Button>
-          <h2>Review Footnotes</h2>
-          <FootnotePanel setError={setError} />
         </div>
-      )}
-      {view === "tools" && (
+        <div className="pt-hero-note">
+          <ShieldRegular />
+          Read/write access stays inside this document.
+        </div>
+      </section>
+
+      <div className="pt-workspace-grid">
+        <button
+          type="button"
+          className="pt-workspace-card pt-workspace-card--footnotes"
+          onClick={() => navigate("footnotes")}
+        >
+          <span className="pt-workspace-icon">
+            <BookRegular />
+          </span>
+          <span className="pt-workspace-copy">
+            <span className="pt-workspace-title">Review Footnotes</span>
+            <span className="pt-workspace-desc">
+              Scan pasted citations, verify matches, and convert them to genuine
+              Word footnotes.
+            </span>
+          </span>
+          <ChevronRightRegular className="pt-workspace-chevron" />
+        </button>
+
+        <button
+          type="button"
+          className="pt-workspace-card pt-workspace-card--tools"
+          onClick={() => navigate("tools")}
+        >
+          <span className="pt-workspace-icon">
+            <WrenchRegular />
+          </span>
+          <span className="pt-workspace-copy">
+            <span className="pt-workspace-title">Formatting Tools</span>
+            <span className="pt-workspace-desc">
+              Audit numbering, repair issues, and apply Court Body or Court
+              Heading profiles.
+            </span>
+          </span>
+          <ChevronRightRegular className="pt-workspace-chevron" />
+        </button>
+      </div>
+
+      <section className="pt-tip">
+        <InfoRegular />
+        <p>
+          <strong>Ribbon tip:</strong> Review Footnotes and All Tools stay one
+          click away. Cleanup, tables, references, and selection helpers live in
+          labelled menus.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function WorkspaceHeader({
+  title,
+  description,
+  icon,
+  tone,
+  onBack,
+}: {
+  title: string;
+  description: string;
+  icon: React.JSX.Element;
+  tone: "footnotes" | "tools";
+  onBack: () => void;
+}): React.JSX.Element {
+  return (
+    <header className="pt-workspace-head">
+      <Button
+        appearance="subtle"
+        size="small"
+        icon={<ArrowLeftRegular />}
+        onClick={onBack}
+      >
+        All workspaces
+      </Button>
+      <div className="pt-workspace-title-row">
+        <span className={`pt-workspace-emblem pt-workspace-emblem--${tone}`}>
+          {icon}
+        </span>
         <div>
-          <Button appearance="subtle" onClick={() => navigate("home")}>
-            Back
-          </Button>
-          <h2>Formatting Tools</h2>
-          <NumberingSection setError={setError} notify={notify} />
-          <ProfilesSection setError={setError} notify={notify} />
+          <h1>{title}</h1>
+          <p>{description}</p>
         </div>
-      )}
-    </FluentProvider>
+      </div>
+      <div className="pt-workspace-shortcut">
+        <ArrowRightRegular />
+        Open from the PawaTuls ribbon at any time
+      </div>
+    </header>
   );
 }

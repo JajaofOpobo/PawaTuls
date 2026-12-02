@@ -2557,7 +2557,8 @@ because of document permissions.
   dialog closes, not immediately after opening.
 - Removed the broken `footnote-dialog`/`tools-dialog` pages, their webpack
   entries, and the unused `PT.FormatUrl` manifest resource.
-- Manifest version: `1.1.0.3`.
+- Manifest version at this milestone: `1.1.0.3` (now `1.1.1.0`; see
+  Appendix N).
 
 **Validated in Word (2026-12-02):**
 
@@ -2569,3 +2570,55 @@ because of document permissions.
 - Remove Notes ribbon button opened the confirmation dialog with the exact
   warning; Cancel closed it and the 2 footnotes remained. No headless run.
 - `tsc --noEmit`, `eslint src`, and 23 smoke suites pass; manifest validates.
+
+---
+
+## APPENDIX N: PROFESSIONAL UI REFRESH (SUPERSEDES APPENDIX L FLAT RIBBON)
+
+**Rule:** ribbon-first stays. Primary actions remain visible; only genuinely
+secondary tool families move into labelled menus. No native Word feature is
+duplicated, and every destructive document action still confirms first.
+
+**Ribbon (manifest 1.1.1.0):** six groups, seven visible buttons, seven menus.
+
+| Group | Visible | Menus |
+|---|---|---|
+| Footnotes | Review Footnotes | Manage Notes (remove footnotes/endnotes, endnotes to text) |
+| Court Profiles | Court Body, Court Heading, Reset | - |
+| Workspace | All Tools | - |
+| Format | Collapse Spaces, Ordinals | Text Conversion (LF/PM, field/list to text) |
+| Bulk Edit | - | Cleanup (8), Breaks (4), Select (5) |
+| Objects | - | Tables (9), References (3) |
+
+Menus use the Office `Menu` control with labelled items and supertips, not
+nested submenus. Icons keep their group accent (royal blue, navy, indigo, teal,
+amber, slate, cyan, purple, green); destructive items are red.
+
+**Task pane design system:**
+
+- `src/taskpane/theme.ts` defines the PawaTuls brand ramp (glossy-icon blue,
+  navy, gold) and a light Fluent theme. Fluent derives hover, pressed,
+  selected, and focus states from it; the pane also sets explicit focus rings.
+- Branded app bar with the add-in mark, home hero, and two workspace cards.
+  Workspaces have a back action, tone-coloured emblem, and ribbon shortcut hint.
+- Cards use coloured top rules per family (footnotes/tools/profiles/danger/
+  success). Statistics are colour-coded tiles; callouts distinguish info,
+  warning, and destructive context.
+- Footnote review uses stacked match cards instead of a five-column table:
+  marker, confidence badge, inclusion checkbox, context, note text, and an
+  expandable "Why this match?" evidence list. The action bar is sticky.
+- Manage Notes is a red-accented danger zone with a warning icon and
+  confirmation dialog. Empty and success states use dedicated visuals.
+- Profiles import/export is collapsed into an Accordion; toasts are unified
+  through the Fluent `Toaster`.
+- Narrow-pane layout uses single-column cards, two-column stats on small
+  widths, and four-column stats from 520 px.
+
+**Icons:** the supplied glossy blue Word/wand artwork in `docs/` replaces the
+old add-in icon at 16/32/80/128/256 px. The 16 px variant crops the document
+badge for ribbon legibility. Ribbon glyphs are the existing Fluent System Icons
+with group-coloured alpha masks (see `assets/icons/ATTRIBUTION.md`).
+
+**Validation:** `tsc --noEmit`, `eslint src`, `npm run build`, manifest
+validation, and all 23 smoke suites pass. Ribbon menus and both task panes were
+re-checked in Word after the redesign.

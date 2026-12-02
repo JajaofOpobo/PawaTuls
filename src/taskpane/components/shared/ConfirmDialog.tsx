@@ -7,25 +7,37 @@ import {
   DialogContent,
   DialogSurface,
   DialogTitle,
-  DialogTrigger,
 } from "@fluentui/react-components";
+import { WarningRegular } from "@fluentui/react-icons";
+
+export interface ConfirmOptions {
+  title?: string;
+  confirmLabel?: string;
+  tone?: "default" | "danger";
+}
 
 /**
  * Shared destructive-action confirm (plan R2). Usage:
  *   const { confirm, dialog } = useConfirm();
- *   <Button onClick={() => void confirm("Remove all tables?").then(ok => { if (ok) void run(...); })} />
+ *   <Button onClick={() => void confirm("Remove all tables?", {
+ *     title: "Remove tables",
+ *     confirmLabel: "Remove",
+ *     tone: "danger",
+ *   }).then(ok => { if (ok) void run(...); })} />
  *   {dialog}
  */
 export function useConfirm(): {
-  confirm: (message: string) => Promise<boolean>;
+  confirm: (message: string, options?: ConfirmOptions) => Promise<boolean>;
   dialog: React.JSX.Element;
 } {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
+  const [options, setOptions] = useState<ConfirmOptions>({});
   const resolveRef = useRef<(ok: boolean) => void>(() => {});
 
-  function confirm(next: string): Promise<boolean> {
+  function confirm(next: string, nextOptions?: ConfirmOptions): Promise<boolean> {
     setMessage(next);
+    setOptions(nextOptions ?? {});
     setOpen(true);
     return new Promise<boolean>((resolve) => {
       resolveRef.current = resolve;
@@ -37,6 +49,7 @@ export function useConfirm(): {
     resolveRef.current(ok);
   }
 
+  const tone = options.tone ?? "default";
   const dialog = (
     <Dialog
       open={open}
@@ -46,18 +59,27 @@ export function useConfirm(): {
         }
       }}
     >
-      <DialogSurface>
+      <DialogSurface className={`pt-confirm pt-confirm--${tone}`}>
         <DialogBody>
-          <DialogTitle>Confirm</DialogTitle>
+          <DialogTitle>
+            {tone === "danger" && (
+              <span className="pt-confirm-icon" aria-hidden="true">
+                <WarningRegular />
+              </span>
+            )}
+            {options.title ?? "Confirm change"}
+          </DialogTitle>
           <DialogContent>{message}</DialogContent>
           <DialogActions>
-            <DialogTrigger disableButtonEnhancement>
-              <Button appearance="secondary" onClick={() => close(false)}>
-                Cancel
-              </Button>
-            </DialogTrigger>
-            <Button appearance="primary" onClick={() => close(true)}>
-              Apply
+            <Button appearance="secondary" onClick={() => close(false)}>
+              Cancel
+            </Button>
+            <Button
+              appearance="primary"
+              className={tone === "danger" ? "pt-btn-danger-solid" : undefined}
+              onClick={() => close(true)}
+            >
+              {options.confirmLabel ?? "Apply"}
             </Button>
           </DialogActions>
         </DialogBody>
