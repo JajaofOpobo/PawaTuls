@@ -5,11 +5,31 @@ const CopyWebpackPlugin = require("copy-webpack-plugin");
 const HtmlWebpackPlugin = require("html-webpack-plugin");
 const TerserPlugin = require("terser-webpack-plugin");
 const webpack = require("webpack");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
 
 const urlDev = "https://localhost:3000/";
 const urlProd = "https://localhost:3000/";
 
 async function getHttpsOptions() {
+  // Reuse the certificate already created by office-addin-dev-certs when it
+  // exists. The library tries to reinstall/remove the certificate on every
+  // start, which can fail with EPERM on Windows and prevent localhost:3000
+  // from serving the manifest icons at all.
+  const certDir = path.join(os.homedir(), ".office-addin-dev-certs");
+  const certFiles = {
+    ca: path.join(certDir, "ca.crt"),
+    key: path.join(certDir, "localhost.key"),
+    cert: path.join(certDir, "localhost.crt"),
+  };
+  if (Object.values(certFiles).every((file) => fs.existsSync(file))) {
+    return {
+      ca: fs.readFileSync(certFiles.ca),
+      key: fs.readFileSync(certFiles.key),
+      cert: fs.readFileSync(certFiles.cert),
+    };
+  }
   const httpsOptions = await devCerts.getHttpsServerOptions();
   return { ca: httpsOptions.ca, key: httpsOptions.key, cert: httpsOptions.cert };
 }
@@ -123,13 +143,37 @@ module.exports = async (env, options) => {
       port: 3000,
       headers: {
         "Access-Control-Allow-Origin": "*",
-        // WebView2 otherwise reuses stale add-in bundles across restarts.
-        "Cache-Control": "no-store",
+      },
+      // WebView2 otherwise reuses stale add-in bundles across restarts, but
+      // Office refuses to use ribbon icons served with Cache-Control
+      // no-store/no-cache and substitutes its generic blue placeholder.
+      // Keep bundles uncached and let the image assets be cacheable.
+      setupMiddlewares: (middlewares, devServer) => {
+        if (!devServer) {
+          throw new Error("webpack-dev-server is not defined");
+        }
+        middlewares.unshift({
+          name: "pawa-cache-control",
+          middleware: (req, res, next) => {
+            if (req.path.startsWith("/assets/")) {
+              res.removeHeader("Cache-Control");
+            } else {
+              res.setHeader("Cache-Control", "no-store");
+            }
+            next();
+          },
+        });
+        return middlewares;
       },
       static: {
         directory: __dirname,
         // Do not recursively watch the repo (node_modules chokidar crash).
         watch: false,
+        // serve-static otherwise adds its own Cache-Control: public,max-age=0,
+        // which Office also treats as an uncacheable ribbon icon.
+        staticOptions: {
+          cacheControl: false,
+        },
       },
     };
   }

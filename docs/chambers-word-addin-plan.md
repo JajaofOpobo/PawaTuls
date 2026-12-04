@@ -2579,7 +2579,7 @@ because of document permissions.
 secondary tool families move into labelled menus. No native Word feature is
 duplicated, and every destructive document action still confirms first.
 
-**Ribbon (manifest 1.1.1.0):** six groups, seven visible buttons, seven menus.
+**Ribbon (manifest 1.1.3.0):** six groups, seven visible buttons, seven menus.
 
 | Group | Visible | Menus |
 |---|---|---|
@@ -2616,9 +2616,24 @@ amber, slate, cyan, purple, green); destructive items are red.
 
 **Icons:** the supplied glossy blue Word/wand artwork in `docs/` replaces the
 old add-in icon at 16/32/80/128/256 px. The 16 px variant crops the document
-badge for ribbon legibility. Ribbon glyphs are the existing Fluent System Icons
-with group-coloured alpha masks (see `assets/icons/ATTRIBUTION.md`).
+badge for ribbon legibility. Ribbon glyphs are Fluent System Icons **regular
+(outline)** variants generated at 16/32/80 px by
+`scripts/generate-ribbon-icons.js` (43 families, 129 files). Output has a
+transparent background, distinct group accents and red destructive icons. Do
+not use filled glyphs: the first pass flood-tinted the whole square and Word
+rendered solid colour blocks. See `assets/icons/ATTRIBUTION.md`.
+
+**Ribbon icon cache:** Office caches command metadata and images per user under
+`WEF\AppCommands\18.0`. A manifest version bump and image query-string change
+alone did not replace the old filled icons. The reliable reset is: close Word,
+remove the add-in's `TrustedCatalog` command cache plus
+`Word.RibbonCache.en-GB` (and its `AddinInfo` entries when re-registering), then
+re-add PawaTuls from the Shared Folder catalog. Ribbon image assets must be
+served with a cacheable response; only the task-pane HTML/JS carries
+`Cache-Control: no-store`.
 
 **Validation:** `tsc --noEmit`, `eslint src`, `npm run build`, manifest
 validation, and all 23 smoke suites pass. Ribbon menus and both task panes were
-re-checked in Word after the redesign.
+re-checked in Word after the redesign. On 2026-12-04 the permanently installed
+catalog build (1.1.3.0) was verified with every outline icon rendering in its
+group colour.

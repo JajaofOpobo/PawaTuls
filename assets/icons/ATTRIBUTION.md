@@ -1,15 +1,20 @@
 # Icon attribution
 
-All ribbon icons in this folder are rendered from **Fluent System Icons**:
+All ribbon icons in this folder are rendered from **Fluent System Icons**
+regular (outline) variants by `scripts/generate-ribbon-icons.js`:
 
 - Source: https://github.com/microsoft/fluentui-system-icons
 - License: MIT © Microsoft Corporation
-- Rendered at 16/32/80 px with `@resvg/resvg-js`; the source SVGs are not
-  vendored. Names follow the ribbon control (`<group>-<suffix>-<size>.png`).
-- Group accents are applied to the rendered alpha masks: royal blue
-  (footnotes), navy (profiles), indigo (tools), teal (format), amber (cleanup),
-  slate (breaks), cyan (tables), purple (references), and green (select).
-  Destructive actions use red.
+- Regenerate all 129 files with `node scripts/generate-ribbon-icons.js`.
+  The script renders each control at 16/32/80 px with `@resvg/resvg-js`,
+  selecting the nearest available regular Fluent size. Source SVGs are not
+  vendored; names follow the ribbon control (`<group>-<suffix>-<size>.png`).
+- Output has a fully transparent background. Group accents are applied to the
+  outline glyph: royal blue (footnotes), navy (profiles), indigo (tools), teal
+  (format), amber (cleanup), slate (breaks), cyan (tables), purple
+  (references), and green (select). Destructive actions use red.
+- Keep the regular/outline variants. The earlier filled-glyph pass flood-tinted
+  the whole icon square and Office rendered most controls as solid blue blocks.
 
 ## Add-in icon
 

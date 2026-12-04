@@ -79,6 +79,30 @@ Footnotes (footnotes-test.docx copy):
   2 footnotes and body unchanged
 - [x] `tsc --noEmit`, `eslint src`, manifest validation, 23 smoke suites pass
 
+### UI refresh, outline icons, and catalog install (2026-12-04)
+
+- [x] Branded task panes: home hero and workspace cards, colour-coded stats and
+  callouts, footnote match cards with confidence badges and evidence details,
+  sticky action bar, accordion, unified toasts, and red destructive zones.
+- [x] Ribbon reduced to six groups, seven visible buttons, and seven labelled
+  menus; menus use `Control xsi:type="Menu"` with labelled items.
+- [x] PawaTuls installed from the trusted Shared Folder catalog and shown after
+  a full Word restart without running `npm start`; tab is permanent.
+- [x] All 129 ribbon PNGs regenerated from Fluent System Icons **regular
+  (outline)** variants by `scripts/generate-ribbon-icons.js` at 16/32/80 px,
+  with transparent backgrounds, group accents, and red destructive icons.
+- [x] Old filled icons persisted through manifest bumps and restarts because
+  Office caches ribbon commands/images. Clearing the per-user WEF
+  `TrustedCatalog` entry and `Word.RibbonCache.en-GB`, then re-adding PawaTuls
+  from Shared Folder (manifest 1.1.3.0, icon URLs `?v=3`) replaced them.
+- [x] Full-width Word ribbon checked: distinct outline glyphs and group colours
+  for Footnotes, Court Profiles, Workspace, Format, Bulk Edit, and Objects;
+  Cleanup menu items render amber outline glyphs, not solid blocks.
+- [x] Ribbon image responses are cacheable; task-pane HTML/JS still sends
+  `Cache-Control: no-store` so WebView2 does not reuse stale bundles.
+- [x] `tsc --noEmit`, `eslint src`, `npm run build`, manifest validation, and
+  all 23 smoke suites pass.
+
 Still manual: bulk formatting/cleanup spot-checks, Remove/Endnote conversions,
 and the full fixture checklist above.
 
