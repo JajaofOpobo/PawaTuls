@@ -10,14 +10,17 @@ function ConfirmDialog(): React.JSX.Element {
   let message = "Apply this action to the document?";
   let resultMode = false;
   let resultError = false;
+  let feature = "";
   try {
     const params = new URLSearchParams(window.location.search);
     message = params.get("message") ?? message;
     resultMode = params.get("mode") === "result";
     resultError = params.get("error") === "true";
+    feature = params.get("title") ?? "";
   } catch {
     // keep default
   }
+  const title = feature || (resultMode ? (resultError ? "Could not finish" : "Finished") : "Confirm change");
   const destructive = resultError || (!resultMode && /\b(delete|remove|clear|convert all|merge|collapse)\b/i.test(message));
   const confirmLabel = /\b(delete|remove)\b/i.test(message)
     ? "Remove"
@@ -43,7 +46,7 @@ function ConfirmDialog(): React.JSX.Element {
             </span>
             <div>
               <div className="confirm-kicker">{resultMode ? (resultError ? "Action failed" : "Action complete") : "Document action"}</div>
-              <h1 id="confirm-title">{resultMode ? (resultError ? "Could not finish" : "Finished") : "Confirm change"}</h1>
+              <h1 id="confirm-title">{title}</h1>
             </div>
           </div>
           <p className="confirm-message">{message}</p>

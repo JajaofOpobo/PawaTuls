@@ -552,6 +552,100 @@ function check(name, fn) {
     const flat = r.xml.replace(/<[^>]+>/g, "");
     assert.strictEqual(flat, "1st  2nd  3rd");
   });
+  check("text: ordinal helper follows English suffix rules", () => {
+    const cases = [
+      [1, "st"], [2, "nd"], [3, "rd"], [4, "th"], [10, "th"],
+      [11, "th"], [12, "th"], [13, "th"], [21, "st"], [22, "nd"],
+      [23, "rd"], [101, "st"], [111, "th"], [112, "th"], [113, "th"],
+    ];
+    for (const [n, suffix] of cases) {
+      assert.strictEqual(T.ordinalSuffix(n), suffix, String(n));
+    }
+  });
+  check("text: malformed ordinal suffixes are corrected", () => {
+    const xml = '<w:p><w:r><w:t>1rd 2st 3th 11st 12nd 13rd 21th 22nd 23rd</w:t></w:r></w:p>';
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.found, 9);
+    assert.strictEqual(r.changed, 9);
+    assert.strictEqual(r.corrected, 7);
+    assert.strictEqual(r.xml.replace(/<[^>]+>/g, ""), "1st 2nd 3rd 11th 12th 13th 21st 22nd 23rd");
+    assert.strictEqual(
+      (r.xml.match(/<w:vertAlign w:val="superscript"\/>/g) || []).length,
+      9,
+      "one superscript run per ordinal"
+    );
+  });
+  check("text: superscript malformed suffixes are repaired in place", () => {
+    const xml =
+      '<w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>' +
+      "<w:t>1rd and 12nd and 3rd</w:t></w:r></w:p>";
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.found, 3);
+    assert.strictEqual(r.changed, 0);
+    assert.strictEqual(r.corrected, 2);
+    assert.strictEqual(r.fixedInPlace, 2);
+    assert.strictEqual((r.xml.match(/<w:r[\s>]/g) || []).length, 1, "no split");
+    assert.strictEqual(r.xml.replace(/<[^>]+>/g, ""), "1st and 12th and 3rd");
+  });
+  check("text: superscript suffix runs are corrected across runs", () => {
+    const xml =
+      '<w:p><w:r><w:t xml:space="preserve">1</w:t></w:r>' +
+      '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>rd</w:t></w:r>' +
+      '<w:r><w:t xml:space="preserve"> and 12</w:t></w:r>' +
+      '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>nd</w:t></w:r></w:p>';
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.found, 2);
+    assert.strictEqual(r.changed, 0);
+    assert.strictEqual(r.corrected, 2);
+    assert.strictEqual(r.fixedInPlace, 2);
+    assert.ok(r.xml.indexOf("<w:t>st</w:t>") >= 0, "1rd became 1st");
+    assert.ok(r.xml.indexOf("<w:t>th</w:t>") >= 0, "12nd became 12th");
+    assert.strictEqual(r.xml.replace(/<[^>]+>/g, ""), "1st and 12th");
+  });
+  check("text: split number chooses suffix from the full number", () => {
+    const xml =
+      '<w:p><w:r><w:t>1</w:t></w:r><w:r><w:t>2</w:t></w:r>' +
+      '<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>nd</w:t></w:r></w:p>';
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.corrected, 1);
+    assert.strictEqual(r.xml.replace(/<[^>]+>/g, ""), "12th");
+  });
+  check("text: correct superscript suffix runs stay untouched across runs", () => {
+    const xml =
+      '<w:p><w:r><w:t>1</w:t></w:r><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>' +
+      "<w:t>st</w:t></w:r></w:p>";
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.found, 1);
+    assert.strictEqual(r.corrected, 0);
+    assert.strictEqual(r.xml, xml);
+  });
+  check("text: non-superscript cross-run ordinal is left untouched", () => {
+    const xml = '<w:p><w:r><w:t>1</w:t></w:r><w:r><w:t>st</w:t></w:r></w:p>';
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.found, 0);
+    assert.strictEqual(r.changed, 0);
+    assert.strictEqual(r.corrected, 0);
+    assert.strictEqual(r.xml, xml);
+  });
+  check("text: suffix repair never crosses a paragraph boundary", () => {
+    const xml =
+      '<w:p><w:r><w:t>1</w:t></w:r></w:p>' +
+      '<w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr><w:t>st</w:t></w:r></w:p>';
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.found, 0);
+    assert.strictEqual(r.corrected, 0);
+    assert.strictEqual(r.xml, xml);
+  });
+  check("text: correct superscript ordinals stay untouched", () => {
+    const xml =
+      '<w:p><w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>' +
+      "<w:t>1st and 2nd</w:t></w:r></w:p>";
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.found, 2);
+    assert.strictEqual(r.changed, 0);
+    assert.strictEqual(r.corrected, 0);
+    assert.strictEqual(r.xml, xml);
+  });
   check("text: paragraph fragment extraction", () => {
     const pkg =
       '<?xml version="1.0"?><pkg:package xmlns:pkg="P">' +
@@ -594,6 +688,37 @@ function check(name, fn) {
     const out3 = T.rewriteTextPreservingRuns(xml2, "a   b\r", "a b\r");
     assert.ok(out3 && out3.indexOf("a </w:t>") >= 0 && out3.indexOf("\r") === -1, "paragraph mark stripped: " + out3);
     assert.strictEqual(T.rewriteTextPreservingRuns(xml, "different", "DIFFERENT"), null, "mismatch null");
+  });
+}
+
+// ─── ribbon feedback ──────────────────────────────────────────────────────
+{
+  const F = load("shared/feedback.ts");
+  check("feedback: normalizes result shapes", () => {
+    assert.deepStrictEqual(F.readActionStats(4), { changed: 4 });
+    assert.deepStrictEqual(F.readActionStats({ data: 3 }), { changed: 3 });
+    assert.deepStrictEqual(F.readActionStats({ data: { changed: 2, skipped: 1 } }), {
+      changed: 2,
+      skipped: 1,
+    });
+    assert.deepStrictEqual(
+      F.readActionStats({ found: 9, changed: 9, skipped: 2, corrected: 7, pages: "2–4" }),
+      { found: 9, changed: 9, skipped: 2, corrected: 7, pages: "2–4" }
+    );
+    assert.strictEqual(F.readActionStats({ error: "boom" }), null);
+    assert.strictEqual(F.readActionStats(null), null);
+    assert.strictEqual(F.readActionStats("4"), null);
+  });
+  check("feedback: messages report found, changed, skipped, corrected, and pages", () => {
+    assert.strictEqual(
+      F.feedbackMessage({ found: 9, changed: 9, corrected: 7, pages: "2–4" }),
+      "9 found; 9 changed. 7 invalid ordinal suffixes corrected. Pages 2–4."
+    );
+    assert.strictEqual(F.feedbackMessage({ found: 4, changed: 0, skipped: 4 }), "4 found; 0 changed. 4 skipped.");
+    assert.strictEqual(F.feedbackMessage({ found: 0 }), "No matching content found.");
+    assert.strictEqual(F.feedbackMessage({ changed: 5 }), "5 changes applied.");
+    assert.strictEqual(F.feedbackMessage({ changed: 3, pages: "7" }), "3 changes applied. Pages 7.");
+    assert.strictEqual(F.feedbackMessage(null), "Finished.");
   });
 }
 

@@ -178,14 +178,18 @@ export async function fieldCodesToText(): Promise<{ data?: number; error?: strin
   });
 }
 
-export async function listToText(): Promise<{ error?: string }> {
+export async function listToText(): Promise<{ data?: number; error?: string }> {
   return safeWordRun(async (context) => {
     const paragraphs = await getSelectionParagraphsOrThrow(context);
+    paragraphs.load("items/isListItem");
+    await context.sync();
+    const count = paragraphs.items.filter((para) => para.isListItem).length;
     for (const para of paragraphs.items) {
       para.detachFromList();
       para.leftIndent = 0;
       para.firstLineIndent = 0;
     }
     await context.sync();
+    return count;
   });
 }

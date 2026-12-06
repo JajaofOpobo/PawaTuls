@@ -3,7 +3,7 @@
 Word build/bitness: recorded at manual-test time below.
 `tsc --noEmit`: clean (per-commit; use `node --max-old-space-size=8192` prefix —
 default-heap tsc OOMs on the office-js typings in this shell).
-`npm test`: 47 suites pass (tests/smoke.js, real assertions over transpiled
+`npm test`: 58 suites pass (tests/smoke.js, real assertions over transpiled
 pure modules — citations, matcher, scanner grouping/blocks, endnote
 numbering, cleanup transforms, converter helpers, numbering, profiles,
 ordinal + run-preserving rewrites).
@@ -188,5 +188,46 @@ unmatched marker 7 only, orphaned block 9 only, 0 existing notes; citation line
 capped at medium; systems Academic Bracket (2) and Nigerian Law Reports (1).
 Stress-fixture scan was unchanged at 88/2/1/1 after the scanner changes.
 
-Automated: `npm.cmd test` 47 suites pass, `tsc --noEmit` clean, `eslint src`
+Automated: `npm.cmd test` 58 suites pass, `tsc --noEmit` clean, `eslint src`
 clean, `npm run build` green, manifest valid.
+
+### Ribbon feedback, Ordinals correction, and compact dialogs (2026-12-06)
+
+Scope: ribbon completion feedback and confirmation/result popups, plus ordinal
+suffix validation. Legal formatting and Court Profiles remain suspended by
+instruction. Word 16.01 desktop, dev server `https://localhost:3000`.
+
+Changes:
+
+- Every content-changing ribbon action now ends in a result dialog that names
+  the feature and reports counts. Commands that return only a changed count
+  report that; Ordinals and Collapse Spaces also report found/skipped and the
+  affected page span. Selection-only commands stay silent because the moved
+  selection is the feedback.
+- Ordinals validates English suffixes (11-13 -> `th`, otherwise last digit
+  1/2/3 -> `st`/`nd`/`rd`, else `th`). Malformed suffixes such as `1rd`, `2st`,
+  `3th`, `11st`, `12nd`, `13rd`, `21th`, `112nd`, and `113rd` are corrected.
+  Corruption inside an already-superscript suffix run is repaired in place,
+  including when the digits and suffix sit in separate runs. Cross-run ordinals
+  whose suffix is not superscript are reported as skipped rather than silently
+  changed.
+- Confirmation and result dialogs were compacted: 340px card, 12/14px padding,
+  smaller type scale, 24% width, 26%/22% height. Cancel remains the first
+  confirm action; result mode still has a single Close button.
+- Selection text commands flash the first and last changed paragraph, then
+  restore the original selection. The visual step is best-effort and cannot
+  fail an edit that already succeeded.
+
+Verified on a generated three-page fixture with 17 ordinals covering same-run,
+in-place superscript, and cross-run malformed suffixes:
+
+- Result: 17 found, 17 changed, 11 invalid suffixes corrected, pages 1-3.
+- All 17 suffix runs were superscript after the run; all document text matched
+  the expected `1st/2nd/3rd/11th/.../113th` forms.
+- Selection `0-267` was restored and vertical scroll returned to the top
+  (0% -> 1%) after flashing the changed pages.
+- Confirm popup for Page Breaks rendered without clipping at the reduced size;
+  Cancel closed it and the fixture retained all 15 pages.
+
+Automated: `npm.cmd test` 58 suites pass, `tsc --noEmit` clean, `eslint src`
+clean, `npm run build` green, manifest valid (`1.1.4.0`).

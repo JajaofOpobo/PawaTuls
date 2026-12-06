@@ -8,7 +8,7 @@
  * KuTools' .Text assignment). Every function here instead rewrites <w:t>
  * contents inside the paragraph OOXML, preserving all <w:rPr> formatting.
  */
-import { getSelectionOrThrow, getSelectionParagraphsOrThrow, safeWordRun } from "../shared/wordUtils";
+import { safeWordRun } from "../shared/wordUtils";
 
 /**
  * Paragraph.getOoxml() returns a flat OPC package whose /word/document.xml part
@@ -157,10 +157,17 @@ export async function applyParagraphPatches(
   return failed;
 }
 
-export async function collapseMultipleSpaces(): Promise<{ error?: string }> {
-  return rewriteSelectionText((text) => {
-    const next = text.replace(/ {2,}/g, " ");
-    return next === text ? null : next;
+export async function collapseMultipleSpaces(): Promise<{
+  data?: { found: number; changed: number; pages?: string };
+  error?: string;
+}> {
+  return safeWordRun(async (context) => {
+    const selection = context.document.getSelection();
+    selection.load("text");
+    return rewriteSelectionText(context, selection, (text) => {
+      const next = text.replace(/ {2,}/g, " ");
+      return next === text ? null : next;
+    });
   });
 }
 
@@ -270,64 +277,263 @@ export function rewriteTextPreservingRuns(
 }
 
 async function rewriteSelectionText(
+  context: Word.RequestContext,
+  selection: Word.Range,
   transform: (text: string) => string | null
-): Promise<{ error?: string }> {
-  return safeWordRun(async (context) => {
-    const selection = await getSelectionOrThrow(context);
-    const paragraphs = selection.paragraphs;
-    paragraphs.load("items/text");
-    await context.sync();
+): Promise<{ found: number; changed: number; pages?: string }> {
+  const paragraphs = selection.paragraphs;
+  paragraphs.load("items/text");
+  await context.sync();
+  if (selection.text.trim().length === 0 || paragraphs.items.length === 0) {
+    throw new Error("No text selected. Select text before applying this operation.");
+  }
 
-    // Only pull OOXML for paragraphs that actually change. Requesting the
-    // whole document's XML in one batch can exceed Word's payload limit
-    // (GeneralException) and is wasted work for untouched paragraphs.
-    const candidates: { index: number; text: string; next: string }[] = [];
-    for (let i = 0; i < paragraphs.items.length; i++) {
-      const text = paragraphs.items[i].text;
-      const next = transform(text);
-      if (next !== null) {
-        candidates.push({ index: i, text, next });
-      }
+  // Only pull OOXML for paragraphs that actually change. Requesting the
+  // whole document's XML in one batch can exceed Word's payload limit
+  // (GeneralException) and is wasted work for untouched paragraphs.
+  const candidates: { index: number; text: string; next: string }[] = [];
+  for (let i = 0; i < paragraphs.items.length; i++) {
+    const text = paragraphs.items[i].text;
+    const next = transform(text);
+    if (next !== null) {
+      candidates.push({ index: i, text, next });
     }
-    if (candidates.length === 0) {
-      return;
-    }
-    const ooxmls = candidates.map((c) => paragraphs.items[c.index].getOoxml());
-    await context.sync();
+  }
+  if (candidates.length === 0) {
+    return { found: 0, changed: 0 };
+  }
+  const ooxmls = candidates.map((c) => paragraphs.items[c.index].getOoxml());
+  await context.sync();
 
-    const patches: ParagraphPatch[] = [];
-    for (let k = 0; k < candidates.length; k++) {
-      const { index, text, next } = candidates[k];
-      // Patch only the requested paragraph fragment, then splice it back into
-      // the package. Patching the raw package would also touch <w:t> nodes in
-      // footnotes/styles, and inserting a bare fragment is rejected by Word.
-      const pkg = ooxmls[k].value;
-      const fragment = extractParagraphFragment(pkg);
-      const patched = fragment === null ? null : rewriteTextPreservingRuns(fragment, text, next);
-      const xml = patched === null ? null : replaceBodyParagraph(pkg, patched);
-      patches.push({ index, xml, next, text });
+  const patches: ParagraphPatch[] = [];
+  for (let k = 0; k < candidates.length; k++) {
+    const { index, text, next } = candidates[k];
+    // Patch only the requested paragraph fragment, then splice it back into
+    // the package. Patching the raw package would also touch <w:t> nodes in
+    // footnotes/styles, and inserting a bare fragment is rejected by Word.
+    const pkg = ooxmls[k].value;
+    const fragment = extractParagraphFragment(pkg);
+    const patched = fragment === null ? null : rewriteTextPreservingRuns(fragment, text, next);
+    const xml = patched === null ? null : replaceBodyParagraph(pkg, patched);
+    patches.push({ index, xml, next, text });
+  }
+  const failed = await applyParagraphPatches(context, "selection", patches);
+  if (failed.length > 0) {
+    const details = failed.map((f) => {
+      const patch = patches.find((p) => p.index === f.index);
+      return `#${f.index} ${f.error} :: ${patch ? patch.text.slice(0, 60) : ""}`;
+    });
+    throw new Error(`Collapse failed for ${failed.length} paragraph(s): ${details.join(" | ")}`);
+  }
+  const changedIndexes = candidates.map((c) => c.index);
+  const pages = await pageSpanFor(context, paragraphs, changedIndexes);
+  await flashChangedParagraphs(context, selection, paragraphs, changedIndexes);
+  return { found: candidates.length, changed: changedIndexes.length, pages };
+}
+
+/** English ordinal suffix for a cardinal number (1st, 2nd, 3rd, 4th …). */
+export type OrdinalSuffix = "st" | "nd" | "rd" | "th";
+
+export function ordinalSuffix(value: number): OrdinalSuffix {
+  const n = Math.abs(Math.trunc(value));
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) {
+    return "th";
+  }
+  switch (n % 10) {
+    case 1:
+      return "st";
+    case 2:
+      return "nd";
+    case 3:
+      return "rd";
+    default:
+      return "th";
+  }
+}
+
+/**
+ * Page span (e.g. "2–5") for the first and last changed paragraphs. Page
+ * numbers come from Word's layout, not from the OOXML, so this is best-effort:
+ * any host that does not expose Range.pages simply omits the span.
+ */
+async function pageSpanFor(
+  context: Word.RequestContext,
+  paragraphs: Word.ParagraphCollection,
+  indexes: number[]
+): Promise<string | undefined> {
+  if (indexes.length === 0) {
+    return undefined;
+  }
+  try {
+    const ordered = [...indexes].sort((a, b) => a - b);
+    const first = paragraphs.items[ordered[0]].getRange().pages;
+    const last = paragraphs.items[ordered[ordered.length - 1]].getRange().pages;
+    first.load("items");
+    last.load("items");
+    await context.sync();
+    const numbers = [...first.items, ...last.items]
+      .map((page) => page.index)
+      .filter((index) => typeof index === "number");
+    if (numbers.length === 0) {
+      return undefined;
     }
-    const failed = await applyParagraphPatches(context, "selection", patches);
-    if (failed.length > 0) {
-      const details = failed.map((f) => {
-        const patch = patches.find((p) => p.index === f.index);
-        return `#${f.index} ${f.error} :: ${patch ? patch.text.slice(0, 60) : ""}`;
-      });
-      throw new Error(`Collapse failed for ${failed.length} paragraph(s): ${details.join(" | ")}`);
+    const min = Math.min(...numbers);
+    const max = Math.max(...numbers);
+    return min === max ? String(min) : `${min}–${max}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Visual confirmation: scroll to the first and last changed paragraphs, then
+ * restore the caller's selection. Best-effort only - a failed selection must
+ * never fail the document operation that already succeeded.
+ */
+async function flashChangedParagraphs(
+  context: Word.RequestContext,
+  selection: Word.Range,
+  paragraphs: Word.ParagraphCollection,
+  indexes: number[]
+): Promise<void> {
+  if (indexes.length === 0) {
+    return;
+  }
+  const pause = (ms: number): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, ms));
+  try {
+    const ordered = [...indexes].sort((a, b) => a - b);
+    paragraphs.items[ordered[0]].getRange().select();
+    await context.sync();
+    await pause(350);
+    const last = ordered[ordered.length - 1];
+    if (last !== ordered[0]) {
+      paragraphs.items[last].getRange().select();
+      await context.sync();
+      await pause(350);
     }
-  });
+    selection.select();
+    await context.sync();
+  } catch {
+    // Visual feedback is optional; the edit is already saved.
+  }
 }
 
 /**
  * Pure OOXML helper: superscript ordinal suffixes (1st, 2nd, 3rd, 4th … 200th)
- * inside a paragraph's OOXML. Only matches fully inside a single <w:t>;
- * cross-run matches are left for the caller to count as skipped. Runs that are
- * already superscript are left untouched. Returns the patched XML and the
- * number of suffixes rewritten.
+ * inside a paragraph's OOXML. A suffix that does not agree with its number
+ * (1rd, 2st, 11st, 12nd, 13rd) is corrected in the same pass. Suffixes already
+ * marked superscript in their own run ("1" + superscript "rd") are repaired
+ * in place. Ordinals split across runs where the suffix is not superscript are
+ * left for the caller to count as skipped.
  */
-export function superscriptOrdinalsInOoxml(xml: string): { xml: string; changed: number } {
+export function superscriptOrdinalsInOoxml(xml: string): {
+  xml: string;
+  changed: number;
+  corrected: number;
+  fixedInPlace: number;
+  found: number;
+} {
   let changed = 0;
-  const out = xml.replace(
+  let corrected = 0;
+  let fixedInPlace = 0;
+  let found = 0;
+
+  // Pass 0: repair suffix runs that follow their number in an earlier text
+  // node. This is the shape produced by an earlier Ordinals run (digits keep
+  // their original run, suffix is a small superscript run), so a malformed
+  // suffix must be fixable without rewriting the number's run.
+  interface TextNode {
+    start: number;
+    end: number;
+    attrs: string;
+    text: string;
+  }
+  const nodes: TextNode[] = [];
+  const nodeRe = /<w:t([^>]*)>([^<]*)<\/w:t>/g;
+  let nodeMatch: RegExpExecArray | null;
+  while ((nodeMatch = nodeRe.exec(xml)) !== null) {
+    nodes.push({
+      start: nodeMatch.index,
+      end: nodeMatch.index + nodeMatch[0].length,
+      attrs: nodeMatch[1],
+      text: nodeMatch[2],
+    });
+  }
+  // A tab/break/field/note marker between the digits and the suffix means they
+  // are not one ordinal, even though they are adjacent text nodes.
+  const separatorRe =
+    /<w:(p|tab|br|cr|sym|drawing|pict|object|fldChar|instrText|footnoteReference|endnoteReference|commentReference|separator|continuationSeparator|lastRenderedPageBreak|softHyphen|noBreakHyphen)\b/;
+  const repairs: TextNode[] = [];
+  for (let i = 1; i < nodes.length; i++) {
+    const prev = nodes[i - 1];
+    const current = nodes[i];
+    const suffixMatch = current.text.match(/^(st|nd|rd|th)\b/);
+    if (!suffixMatch) {
+      continue;
+    }
+    let digitsMatch = prev.text.match(/(\d+)$/);
+    if (!digitsMatch) {
+      continue;
+    }
+    if (separatorRe.test(xml.substring(prev.end, current.start))) {
+      continue;
+    }
+    const runStart = Math.max(
+      xml.lastIndexOf("<w:r ", current.start),
+      xml.lastIndexOf("<w:r>", current.start)
+    );
+    const runHead = xml.substring(runStart >= 0 ? runStart : 0, current.start);
+    if (!/w:vertAlign\s+w:val=["']superscript["']/.test(runHead)) {
+      continue;
+    }
+    // A number can itself be split across runs; join trailing digits from
+    // adjacent text nodes so 12 is read as 12 rather than as the tail 2.
+    let numberText = digitsMatch[1];
+    let prior = i - 1;
+    while (prior > 0 && nodes[prior].text === numberText) {
+      const before = nodes[prior - 1];
+      const beforeDigits = before.text.match(/(\d+)$/);
+      if (!beforeDigits) {
+        break;
+      }
+      if (separatorRe.test(xml.substring(before.end, nodes[prior].start))) {
+        break;
+      }
+      numberText = beforeDigits[1] + numberText;
+      prior--;
+      // If the preceding node held anything besides digits, the number began
+      // inside that node and the join is complete.
+      if (before.text !== beforeDigits[1]) {
+        break;
+      }
+    }
+    found++;
+    const expected = ordinalSuffix(parseInt(numberText, 10));
+    const suffix = suffixMatch[1];
+    if (suffix === expected) {
+      continue;
+    }
+    repairs.push({
+      start: current.start,
+      end: current.end,
+      attrs: current.attrs,
+      text: expected + current.text.substring(2),
+    });
+    corrected++;
+    fixedInPlace++;
+  }
+  let baseXml = xml;
+  for (let i = repairs.length - 1; i >= 0; i--) {
+    const repair = repairs[i];
+    baseXml =
+      baseXml.substring(0, repair.start) +
+      `<w:t${repair.attrs}>${repair.text}</w:t>` +
+      baseXml.substring(repair.end);
+  }
+
+  const out = baseXml.replace(
     /<w:t([^>]*)>([^<]*)<\/w:t>/g,
     (full, attrs: string, text: string, offset: number, whole: string) => {
       if (!/\d(st|nd|rd|th)\b/.test(text)) {
@@ -337,16 +543,23 @@ export function superscriptOrdinalsInOoxml(xml: string): { xml: string; changed:
         whole.lastIndexOf("<w:r ", offset),
         whole.lastIndexOf("<w:r>", offset)
       );
-      if (
-        runStart >= 0 &&
-        /w:vertAlign\s+w:val="superscript"/.test(whole.substring(runStart, offset))
-      ) {
-        return full;
+      const runHead = whole.substring(runStart >= 0 ? runStart : 0, offset);
+      const alreadySuperscript = /w:vertAlign\s+w:val=["']superscript["']/.test(runHead);
+      if (alreadySuperscript) {
+        const fixed = text.replace(/\b(\d+)(st|nd|rd|th)\b/g, (_, digits: string, suffix: string) => {
+          found++;
+          const expected = ordinalSuffix(parseInt(digits, 10));
+          if (suffix === expected) {
+            return `${digits}${suffix}`;
+          }
+          corrected++;
+          fixedInPlace++;
+          return `${digits}${expected}`;
+        });
+        return fixed === text ? full : `<w:t${attrs}>${fixed}</w:t>`;
       }
       // Preserve the original run properties for the continuing text.
-      const rprMatch = whole
-        .substring(runStart >= 0 ? runStart : 0, offset)
-        .match(/<w:rPr>[\s\S]*?<\/w:rPr>/);
+      const rprMatch = runHead.match(/<w:rPr>[\s\S]*?<\/w:rPr>/);
       const rpr = rprMatch ? rprMatch[0] : "";
       // Splitting a run leaves the continuation starting with the spaces after
       // the suffix. Without xml:space="preserve" Word trims them on insert.
@@ -354,60 +567,93 @@ export function superscriptOrdinalsInOoxml(xml: string): { xml: string; changed:
         ? attrs
         : `${attrs} xml:space="preserve"`;
       const replaced = text.replace(/\b(\d+)(st|nd|rd|th)\b/g, (_, digits: string, suffix: string) => {
+        found++;
+        const expected = ordinalSuffix(parseInt(digits, 10));
+        if (suffix !== expected) {
+          corrected++;
+        }
         changed++;
+        const nextSuffix = suffix === expected ? suffix : expected;
         return (
           `${digits}</w:t></w:r>` +
           `<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>` +
-          `<w:t${preserveAttrs}>${suffix}</w:t></w:r>` +
+          `<w:t${preserveAttrs}>${nextSuffix}</w:t></w:r>` +
           `<w:r>${rpr}<w:t${preserveAttrs}>`
         );
       });
       return replaced === text ? full : `<w:t${preserveAttrs}>${replaced}</w:t>`;
     }
   );
-  return { xml: out, changed };
+  return { xml: out, changed, corrected, fixedInPlace, found };
 }
 
 export async function superscriptOrdinals(
   applyTo: "selection" | "document" = "selection"
-): Promise<{ data?: { changed: number; skipped: number }; error?: string }> {
+): Promise<{
+  data?: {
+    found: number;
+    changed: number;
+    skipped: number;
+    corrected: number;
+    pages?: string;
+  };
+  error?: string;
+}> {
   return safeWordRun(async (context) => {
+    const selection = context.document.getSelection();
     const paragraphs =
       applyTo === "selection"
-        ? await getSelectionParagraphsOrThrow(context)
+        ? selection.paragraphs
         : context.document.body.paragraphs;
     paragraphs.load("items/text");
     await context.sync();
+    if (applyTo === "selection" && paragraphs.items.length === 0) {
+      throw new Error("No text selected. Select text before applying this operation.");
+    }
 
     // Fetch OOXML only for paragraphs containing ordinal candidates; a
     // whole-document getOoxml batch can exceed Word's payload limit.
     const candidates: { index: number; count: number }[] = [];
+    let found = 0;
     for (let i = 0; i < paragraphs.items.length; i++) {
       const matches = paragraphs.items[i].text.match(/\b\d+(?:st|nd|rd|th)\b/g) ?? [];
       if (matches.length > 0) {
         candidates.push({ index: i, count: matches.length });
+        found += matches.length;
       }
     }
     if (candidates.length === 0) {
-      return { changed: 0, skipped: 0 };
+      return { found: 0, changed: 0, skipped: 0, corrected: 0 };
     }
     const ooxmls = candidates.map((c) => paragraphs.items[c.index].getOoxml());
     await context.sync();
 
-    const planned: { index: number; count: number; changed: number; xml: string }[] = [];
-    let skipped = 0;
+    const planned: {
+      index: number;
+      count: number;
+      changed: number;
+      corrected: number;
+      fixedInPlace: number;
+      xml: string;
+    }[] = [];
     for (let k = 0; k < candidates.length; k++) {
       const { index, count } = candidates[k];
       const pkg = ooxmls[k].value;
       const fragment = extractParagraphFragment(pkg);
       const patched = fragment === null ? null : superscriptOrdinalsInOoxml(fragment);
       const xml =
-        patched !== null && patched.changed > 0 ? replaceBodyParagraph(pkg, patched.xml) : null;
+        patched !== null && (patched.changed > 0 || patched.corrected > 0)
+          ? replaceBodyParagraph(pkg, patched.xml)
+          : null;
       if (patched !== null && xml !== null) {
-        planned.push({ index, count, changed: patched.changed, xml });
-        skipped += count - patched.changed;
-      } else {
-        skipped += count;
+        planned.push({
+          index,
+          count,
+          changed: patched.changed,
+          corrected: patched.corrected,
+          fixedInPlace: patched.fixedInPlace,
+          xml,
+        });
       }
     }
     const failed = await applyParagraphPatches(
@@ -417,13 +663,26 @@ export async function superscriptOrdinals(
     );
     const failedIndexes = new Set(failed.map((f) => f.index));
     let changed = 0;
+    let corrected = 0;
+    const changedIndexes: number[] = [];
     for (const p of planned) {
       if (failedIndexes.has(p.index)) {
-        skipped += p.count;
-      } else {
-        changed += p.changed;
+        continue;
       }
+      // A suffix repaired inside an already-superscript run still changes the
+      // document, so it counts toward "changed" as well as "corrected".
+      changed += p.changed + p.fixedInPlace;
+      corrected += p.corrected;
+      changedIndexes.push(p.index);
     }
-    return { changed, skipped };
+    // Text-box content can live inside a paragraph's OOXML without appearing
+    // in Paragraph.text; keep the report internally consistent in that case.
+    found = Math.max(found, changed);
+    const skipped = Math.max(0, found - changed);
+    const pages = await pageSpanFor(context, paragraphs, changedIndexes);
+    if (applyTo === "selection") {
+      await flashChangedParagraphs(context, selection, paragraphs, changedIndexes);
+    }
+    return { found, changed, skipped, corrected, pages };
   });
 }
