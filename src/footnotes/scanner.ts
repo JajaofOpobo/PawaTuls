@@ -17,7 +17,7 @@
 import { FootnoteBlock, FootnoteMarker, MarkerPattern } from "../shared/types";
 import { safeWordRun } from "../shared/wordUtils";
 import { detectAcademicShorthand, detectCitationSystems, detectMergeCandidate, detectReferenceSignals } from "./citations";
-import { excludeNativeLeadingMarkers } from "./matcher";
+import { excludeMarkersInBlocks, excludeNativeLeadingMarkers } from "./matcher";
 
 export interface CitationSystemCount {
   system: string;
@@ -35,6 +35,118 @@ export interface ScanData {
 }
 
 const CONTEXT_CHARS = 80;
+
+export interface DigitHit {
+  text: string;
+  superscript: boolean;
+}
+
+export interface SuperscriptRun {
+  number: number;
+  text: string;
+  index: number;
+}
+
+/**
+ * Group superscript digit hits into note numbers. Word may return a multi-digit
+ * number as one hit or as separate single-digit hits; separate hits are joined
+ * only when their located positions are adjacent in the paragraph text. The
+ * previous implementation grouped every single-digit hit in a paragraph and
+ * verified adjacency only at flush time, so an earlier marker "1" could be
+ * merged with a later "12" and split the latter into 1 + 2.
+ *
+ * Non-superscript hits still advance the text cursor: the digit search returns
+ * every number in the paragraph, and using them keeps later locations aligned
+ * past years, section numbers, and other ordinary digits.
+ */
+export function groupSuperscriptDigits(
+  hits: DigitHit[],
+  paragraphText: string
+): SuperscriptRun[] {
+  const runs: SuperscriptRun[] = [];
+  let pending: { text: string; index: number }[] = [];
+  let cursor = 0;
+  const flush = (): void => {
+    if (pending.length === 0) {
+      return;
+    }
+    const text = pending.map((p) => p.text).join("");
+    runs.push({ number: parseInt(text, 10), text, index: pending[0].index });
+    pending = [];
+  };
+  for (const hit of hits) {
+    const index = paragraphText.indexOf(hit.text, cursor);
+    if (index >= 0) {
+      cursor = index + hit.text.length;
+    }
+    if (!hit.superscript || !/^\d+$/.test(hit.text) || index < 0) {
+      flush();
+      continue;
+    }
+    if (pending.length > 0) {
+      const prev = pending[pending.length - 1];
+      if (index !== prev.index + prev.text.length) {
+        flush();
+      }
+    }
+    pending.push({ text: hit.text, index });
+  }
+  flush();
+  return runs;
+}
+
+/**
+ * Four-digit parenthetical numbers in the year range are dates in citations,
+ * not footnote references. Bracketed reference keys are handled separately:
+ * a year immediately followed by a volume/page number is a law-report citation
+ * (see isYearLedCitationNumber), while "[2020] See ..." stays reviewable.
+ */
+export function isPlausibleParentheticalMarker(value: number): boolean {
+  return value < 1000 || value > 2999;
+}
+
+/**
+ * Block starters. The loose forms (single-space bare numbers and "(5) See...")
+ * are enabled only after a separator or for a user-selected area, where the
+ * note region is already constrained. Without that constraint they would turn
+ * ordinary numbered prose into note blocks.
+ */
+export function blockStarters(loose: boolean): RegExp[] {
+  const starters = [
+    /^\s*\[(\d+)\]\s+(.+)$/,
+    /^\s*(\d+)[.)]\s+(.+)$/,
+    /^\s*(\d+)\s{2,}(.+)$/,
+  ];
+  if (loose) {
+    starters.push(/^\s*(\d+)\s+(.+)$/, /^\s*\((\d+)\)\s+(.+)$/);
+  }
+  return starters;
+}
+
+/**
+ * A year-like number immediately followed by a number is a citation, not a
+ * footnote label: "[2020] 15 NWLR (Pt. 1721) 123" is a law report, while
+ * "[2020] See ..." can be a legitimate year-keyed note.
+ */
+export function isYearLedCitationNumber(value: number, remainder: string): boolean {
+  return value >= 1900 && value <= 2099 && /^\d/.test(remainder.trim());
+}
+
+/**
+ * Conservative continuation boundary: a complete-looking note followed by a
+ * paragraph that starts a new uppercase sentence is usually body text, not a
+ * continuation. Under-merging leaves visible text in the body (recoverable);
+ * over-merging deletes it with the note on conversion (destructive).
+ */
+export function shouldMergeContinuation(blockText: string, nextText: string): boolean {
+  const trimmed = nextText.trim();
+  if (trimmed === "") {
+    return false;
+  }
+  const blockComplete = /[.!?\]\)]$/.test(blockText.trim());
+  const startsUpper = /^[A-Z]/.test(trimmed);
+  return !(blockComplete && startsUpper);
+}
 
 function pushMarker(
   markers: FootnoteMarker[],
@@ -142,62 +254,51 @@ export async function scanDocument(): Promise<{ data?: ScanData; error?: string 
 
     for (const job of jobs) {
       if (job.pattern === "superscript") {
-        let run: Word.Range[] = [];
-        const flush = (): void => {
-          if (run.length === 0) {
-            return;
-          }
-          const numText = run.map((r) => r.text).join("");
-          const first = run[0].text;
-          const text = texts[job.index];
-          const key = `${job.index}:superscript`;
-          const cursor = cursors.get(key) ?? 0;
-          let idx = text.indexOf(first, cursor);
-          if (idx < 0) {
-            idx = text.indexOf(first);
-          }
-          if (idx >= 0 && text.substring(idx, idx + numText.length) === numText) {
-            cursors.set(key, idx + numText.length);
-            markers.push({
-              number: parseInt(numText, 10),
-              pattern: "superscript",
-              paragraphIndex: job.index,
-              contextBefore: text.substring(Math.max(0, idx - CONTEXT_CHARS), idx),
-              contextAfter: text.substring(
-                idx + numText.length,
-                idx + numText.length + CONTEXT_CHARS
-              ),
-            });
-          } else {
-            // Not verifiably adjacent — keep hits as separate markers.
-            for (const r of run) {
-              pushMarker(markers, texts, cursors, job.index, parseInt(r.text, 10), "superscript", r.text, r.text.length);
-            }
-          }
-          run = [];
-        };
-        for (const hit of job.results.items) {
-          if (hit.font.superscript === true && /^\d+$/.test(hit.text)) {
-            if (hit.text.length === 1) {
-              run.push(hit);
-            } else {
-              flush();
-              run = [hit];
-              flush();
-            }
-          } else {
-            flush();
-          }
+        const text = texts[job.index];
+        const runs = groupSuperscriptDigits(
+          job.results.items.map((hit) => ({
+            text: hit.text,
+            superscript: hit.font.superscript === true,
+          })),
+          text
+        );
+        for (const run of runs) {
+          markers.push({
+            number: run.number,
+            pattern: "superscript",
+            paragraphIndex: job.index,
+            contextBefore: text.substring(Math.max(0, run.index - CONTEXT_CHARS), run.index),
+            contextAfter: text.substring(
+              run.index + run.text.length,
+              run.index + run.text.length + CONTEXT_CHARS
+            ),
+          });
         }
-        flush();
       } else {
+        const text = texts[job.index];
+        let searchFrom = 0;
         for (const hit of job.results.items) {
+          const idx = text.indexOf(hit.text, searchFrom);
+          if (idx >= 0) {
+            searchFrom = idx + hit.text.length;
+          }
           const digits = hit.text.replace(/^\D+/, "").replace(/\D+$/, "");
           if (!/^\d+$/.test(digits)) {
             continue;
           }
+          const number = parseInt(digits, 10);
+          if (job.pattern === "parenthetical" && !isPlausibleParentheticalMarker(number)) {
+            continue;
+          }
+          if (
+            job.pattern === "bracketed" &&
+            idx >= 0 &&
+            isYearLedCitationNumber(number, text.substring(idx + hit.text.length))
+          ) {
+            continue;
+          }
           pushMarker(
-            markers, texts, cursors, job.index, parseInt(digits, 10),
+            markers, texts, cursors, job.index, number,
             job.pattern, hit.text, hit.text.length
           );
         }
@@ -215,7 +316,7 @@ export async function scanDocument(): Promise<{ data?: ScanData; error?: string 
     }
 
     const blocks: FootnoteBlock[] = [];
-    const starters = [/^\s*\[(\d+)\]\s+(.+)$/, /^\s*(\d+)[.)]\s+(.+)$/, /^\s*(\d+)\s{2,}(.+)$/];
+    const starters = blockStarters(separatorFound);
     // Hygiene gate: headings, native-list items, and table cells are body
     // content, never footnote blocks. Non-hygienic paragraphs also break
     // continuation chains so headings cannot merge into a previous block.
@@ -262,12 +363,20 @@ export async function scanDocument(): Promise<{ data?: ScanData; error?: string 
         }
       }
       if (m) {
+        const label = parseInt(m[1], 10);
+        if (isYearLedCitationNumber(label, m[2])) {
+          // A year-led citation ends any note cluster; never merge the next
+          // paragraph into the previous note across it.
+          lastBlockIdx = -2;
+          clusterLengths = [];
+          continue;
+        }
         if (i - lastBlockIdx > 1) {
           clusterLengths = [];
         }
         const blockText = m[2].trim();
         blocks.push({
-          number: parseInt(m[1], 10),
+          number: label,
           text: blockText,
           paragraphIndex: i,
           span: 1,
@@ -281,6 +390,7 @@ export async function scanDocument(): Promise<{ data?: ScanData; error?: string 
         t.trim() !== "" &&
         lastBlockIdx === i - 1 &&
         hygienic(i) &&
+        shouldMergeContinuation(blocks[blocks.length - 1].text, t) &&
         !(numberedStarts >= 2 && isLongProse(t.trim(), clusterThreshold(clusterLengths)))
       ) {
         blocks[blocks.length - 1].text += ` ${t.trim()}`;
@@ -388,10 +498,15 @@ export async function scanDocument(): Promise<{ data?: ScanData; error?: string 
       block.boundaryUncertain = block.followedByLarge === true;
     });
 
+    // Note-area hygiene: a bracketed or parenthetical number that begins a
+    // detected block is the note's own label, not a body reference. Without
+    // this, "[4] See ..." in the note area becomes a second marker 4 and can
+    // be converted back into a footnote inside the note text.
+    const bodyMarkers = excludeMarkersInBlocks(markers, blocks);
     // Mixed native+flattened (§6 rule): drop evidence-gated native leading run.
     // (Applied here so every downstream consumer sees consistent markers.)
     return {
-      markers: excludeNativeLeadingMarkers(markers, existingFootnotes),
+      markers: excludeNativeLeadingMarkers(bodyMarkers, existingFootnotes),
       blocks,
       separatorFound,
       separatorIndex,
@@ -421,7 +536,7 @@ export async function scanSelectionBlocks(): Promise<{
       throw new Error("No text selected. Select the footnote block first.");
     }
     const blocks: FootnoteBlock[] = [];
-    const starters = [/^\s*\[(\d+)\]\s+(.+)$/, /^\s*(\d+)[.)]\s+(.+)$/, /^\s*(\d+)\s{2,}(.+)$/];
+    const starters = blockStarters(true);
     let prevContinues = false;
     paragraphs.items.forEach((para) => {
       const t = para.text;

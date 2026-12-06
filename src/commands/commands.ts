@@ -262,7 +262,7 @@ async function complete(event: Office.AddinCommands.Event, op: Promise<unknown>)
   try {
     await op;
   } catch {
-    // Headless by design (see above).
+    // Headless failures are silent by design; confirmed runs report in a dialog.
   } finally {
     event.completed();
   }
@@ -270,22 +270,65 @@ async function complete(event: Office.AddinCommands.Event, op: Promise<unknown>)
 
 function confirmAndRun(event: Office.AddinCommands.Event, message: string, op: () => Promise<unknown>): void {
   const url = "https://localhost:3000/confirm-dialog.html?message=" + encodeURIComponent(message);
-  Office.context.ui.displayDialogAsync(url, { height: 30, width: 30 }, (result) => {
+  Office.context.ui.displayDialogAsync(url, { height: 34, width: 38 }, (result) => {
     if (result.status !== Office.AsyncResultStatus.Succeeded) {
       event.completed();
       return;
     }
     const dialog = result.value;
+    let confirmationReplied = false;
     dialog.addEventHandler(Office.EventType.DialogMessageReceived, (arg: { message?: unknown; error?: unknown }) => {
+      confirmationReplied = true;
       dialog.close();
       if (arg.message === "confirm") {
-        void complete(event, op());
+        void runConfirmedAction(event, op);
       } else {
         event.completed();
       }
     });
     dialog.addEventHandler(Office.EventType.DialogEventReceived, () => {
+      if (!confirmationReplied) event.completed();
+    });
+  });
+}
+
+async function runConfirmedAction(event: Office.AddinCommands.Event, op: () => Promise<unknown>): Promise<void> {
+  let message = "The action completed.";
+  let failed = false;
+  try {
+    const result = await op();
+    if (result && typeof result === "object" && "error" in result && result.error) {
+      failed = true;
+      message = String(result.error);
+    } else if (result && typeof result === "object" && "data" in result) {
+      const data = result.data;
+      if (typeof data === "number") {
+        message = data === 0 ? "No matching content was found." : `Completed. ${data} item${data === 1 ? "" : "s"} changed.`;
+      } else if (data && typeof data === "object" && "changed" in data) {
+        const changed = Number(data.changed) || 0;
+        const skipped = Number("skipped" in data ? data.skipped : 0) || 0;
+        message = `Completed. ${changed} item${changed === 1 ? "" : "s"} changed${skipped ? `; ${skipped} skipped` : ""}.`;
+      }
+    }
+  } catch (err) {
+    failed = true;
+    message = err instanceof Error ? err.message : String(err);
+  }
+  const url = `https://localhost:3000/confirm-dialog.html?mode=result&error=${failed}&message=${encodeURIComponent(message)}`;
+  Office.context.ui.displayDialogAsync(url, { height: 30, width: 38 }, (result) => {
+    if (result.status !== Office.AsyncResultStatus.Succeeded) {
       event.completed();
+      return;
+    }
+    const dialog = result.value;
+    let resultAcknowledged = false;
+    dialog.addEventHandler(Office.EventType.DialogMessageReceived, () => {
+      resultAcknowledged = true;
+      dialog.close();
+      event.completed();
+    });
+    dialog.addEventHandler(Office.EventType.DialogEventReceived, () => {
+      if (!resultAcknowledged) event.completed();
     });
   });
 }

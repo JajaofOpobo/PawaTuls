@@ -79,6 +79,29 @@ export function excludeNativeLeadingMarkers(
   return markers.filter((_, i) => !drop.has(i));
 }
 
+export function excludeMarkersInBlocks(
+  markers: FootnoteMarker[],
+  blocks: FootnoteBlock[]
+): FootnoteMarker[] {
+  if (blocks.length === 0) {
+    return markers;
+  }
+  return markers.filter(
+    (marker) =>
+      marker.paragraphIndex < 0 ||
+      !blocks.some((block) => {
+        if (block.paragraphIndex < 0) {
+          return false;
+        }
+        const span = block.span ?? 1;
+        return (
+          marker.paragraphIndex >= block.paragraphIndex &&
+          marker.paragraphIndex < block.paragraphIndex + span
+        );
+      })
+  );
+}
+
 export function buildMatchTable(
   markers: FootnoteMarker[],
   blocks: FootnoteBlock[],

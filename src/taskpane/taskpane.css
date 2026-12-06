@@ -1153,16 +1153,66 @@ body {
   margin-bottom: 12px;
 }
 
+.pt-confirm {
+  max-width: 430px;
+  border: 1px solid var(--pt-border);
+  border-radius: 18px;
+  box-shadow: 0 18px 45px rgba(20, 33, 58, 0.16), 0 2px 6px rgba(20, 33, 58, 0.06);
+}
+
+.pt-confirm .fui-DialogBody {
+  gap: 0;
+}
+
+.pt-confirm-title {
+  gap: 10px;
+  color: var(--pt-text);
+  font-size: 18px;
+}
+
+.pt-confirm-content {
+  margin-top: 14px;
+  color: #263753;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.pt-confirm-note {
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--pt-gold);
+  border-radius: 0 8px 8px 0;
+  color: var(--pt-muted);
+  background: #fffaf0;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.pt-confirm .fui-DialogActions {
+  gap: 10px;
+  margin-top: 22px;
+}
+
 .pt-confirm--danger .pt-confirm-icon {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  margin-right: 8px;
-  border-radius: 50%;
+  width: 32px;
+  height: 32px;
+  margin-right: 2px;
+  border-radius: 10px;
   background: #fef3f2;
   color: var(--pt-danger);
-  vertical-align: middle;
+  vertical-align: -8px;
+}
+
+.pt-btn-danger-solid {
+  background: var(--pt-danger) !important;
+  border-color: var(--pt-danger) !important;
+}
+
+.pt-btn-danger-solid:hover {
+  background: #912018 !important;
+  border-color: #912018 !important;
 }
 
 .pt-footer {

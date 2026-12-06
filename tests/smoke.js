@@ -18,8 +18,11 @@ const FILES = [
   "footnotes/citations.ts",
   "footnotes/matcher.ts",
   "footnotes/converter.ts",
+  "footnotes/scanner.ts",
+  "footnotes/notes.ts",
   "formatting/font.ts",
   "formatting/paragraph.ts",
+  "formatting/removal.ts",
   "formatting/numbering.ts",
   "formatting/profiles.ts",
   "formatting/text.ts",
@@ -111,7 +114,7 @@ function check(name, fn) {
 
 // ─── matcher ───────────────────────────────────────────────────────────────
 {
-  const { buildMatchTable, excludeNativeLeadingMarkers, EVIDENCE_MODEL } = load("footnotes/matcher.ts");
+  const { buildMatchTable, excludeMarkersInBlocks, excludeNativeLeadingMarkers, EVIDENCE_MODEL } = load("footnotes/matcher.ts");
   assert.strictEqual(EVIDENCE_MODEL.version, "1.1");
   const mk = (n, pi) => ({ number: n, pattern: "bracketed", paragraphIndex: pi, contextBefore: "", contextAfter: "" });
   const blk = (n, pi, extra) => Object.assign({ number: n, text: "Note", paragraphIndex: pi }, extra);
@@ -167,6 +170,90 @@ function check(name, fn) {
     assert.strictEqual(excludeNativeLeadingMarkers(dup, 0).length, 3, "no exclusion without natives");
     assert.strictEqual(excludeNativeLeadingMarkers([sup(1, 0), sup(2, 9)], 1).length, 2, "no duplication, no drop");
   });
+  check("matcher: markers inside note blocks are excluded", () => {
+    const sup = (n, pi) => ({ number: n, pattern: "bracketed", paragraphIndex: pi, contextBefore: "", contextAfter: "" });
+    const markers = [sup(4, 0), sup(4, 6), sup(5, 7), sup(5, 9)];
+    const blocks = [
+      { number: 4, text: "See British Yearbook", paragraphIndex: 6, span: 1 },
+      { number: 5, text: "See American Journal", paragraphIndex: 7, span: 2 },
+    ];
+    const kept = excludeMarkersInBlocks(markers, blocks);
+    assert.deepStrictEqual(kept.map((m) => m.paragraphIndex), [0, 9]);
+  });
+}
+
+// ─── scanner pure helpers ──────────────────────────────────────────────────
+{
+  const S = load("footnotes/scanner.ts");
+  check("scanner: superscript runs group only adjacent digits", () => {
+    const text = "Treaty history1 shows early agreement12 and later text [4].";
+    const hits = [
+      { text: "1", superscript: true },
+      { text: "1", superscript: true },
+      { text: "2", superscript: true },
+      { text: "4", superscript: false },
+    ];
+    const runs = S.groupSuperscriptDigits(hits, text);
+    assert.deepStrictEqual(runs.map((r) => [r.number, r.index]), [[1, 14], [12, 37]]);
+  });
+  check("scanner: a single multi-digit hit stays one marker", () => {
+    const text = "Agreement12 follows.";
+    const runs = S.groupSuperscriptDigits([{ text: "12", superscript: true }], text);
+    assert.deepStrictEqual(runs.map((r) => [r.number, r.index]), [[12, 9]]);
+  });
+  check("scanner: ordinary digits advance the cursor", () => {
+    const text = "In 2021 the treaty was signed1.";
+    const hits = [
+      { text: "2021", superscript: false },
+      { text: "1", superscript: true },
+    ];
+    const runs = S.groupSuperscriptDigits(hits, text);
+    assert.deepStrictEqual(runs.map((r) => [r.number, r.index]), [[1, 29]]);
+  });
+  check("scanner: parenthetical years are not markers", () => {
+    assert.strictEqual(S.isPlausibleParentheticalMarker(1), true);
+    assert.strictEqual(S.isPlausibleParentheticalMarker(2021), false);
+    assert.strictEqual(S.isPlausibleParentheticalMarker(1999), false);
+  });
+  check("scanner: loose block starters cover pasted-note forms", () => {
+    const strict = S.blockStarters(false);
+    const loose = S.blockStarters(true);
+    const matches = (res, text) => res.some((re) => re.test(text));
+    assert.strictEqual(matches(strict, "1 See Vienna Convention."), false);
+    assert.strictEqual(matches(loose, "1 See Vienna Convention."), true);
+    assert.strictEqual(matches(loose, "12 Continued note text."), true);
+    assert.strictEqual(matches(loose, "(5) See American Journal."), true);
+    assert.strictEqual(matches(strict, "[4] See British Yearbook."), true);
+  });
+  check("scanner: year-led law-report labels are not blocks", () => {
+    assert.strictEqual(S.isYearLedCitationNumber(2020, "15 NWLR (Pt. 1721) 123"), true);
+    assert.strictEqual(S.isYearLedCitationNumber(2020, "See Vienna Convention."), false);
+    assert.strictEqual(S.isYearLedCitationNumber(9, "Orphan block with no marker."), false);
+  });
+  check("scanner: continuation merge is conservative", () => {
+    assert.strictEqual(S.shouldMergeContinuation("12 Note text.", "still part of note twelve."), true);
+    assert.strictEqual(S.shouldMergeContinuation("3. A complete citation. [FICTIONAL SOURCE]", "Expected match structure: reference 1."), false);
+    assert.strictEqual(S.shouldMergeContinuation("A note ending in a colon:", "Capitalised continuation."), true);
+    assert.strictEqual(S.shouldMergeContinuation("A note.", ""), false);
+  });
+}
+
+// ─── note management helpers ───────────────────────────────────────────────
+{
+  const N = load("footnotes/notes.ts");
+  check("notes: endnote numbering read from OOXML", () => {
+    const xml =
+      '<w:body><w:sectPr><w:endnotePr><w:numFmt w:val="lowerRoman"/><w:numStart w:val="3"/></w:endnotePr></w:sectPr></w:body>';
+    assert.deepStrictEqual(N.endnoteNumberingFromOoxml(xml), { format: "lowerRoman", start: 3 });
+    assert.deepStrictEqual(N.endnoteNumberingFromOoxml("<w:body/>"), { format: "decimal", start: 1 });
+  });
+  check("notes: endnote number formatting", () => {
+    assert.strictEqual(N.formatEndnoteNumber(4, "decimal"), "4");
+    assert.strictEqual(N.formatEndnoteNumber(4, "lowerRoman"), "iv");
+    assert.strictEqual(N.formatEndnoteNumber(4, "upperRoman"), "IV");
+    assert.strictEqual(N.formatEndnoteNumber(27, "lowerLetter"), "aa");
+    assert.strictEqual(N.formatEndnoteNumber(2, "upperLetter"), "B");
+  });
 }
 
 // ─── converter pure helpers ────────────────────────────────────────────────
@@ -208,6 +295,49 @@ function check(name, fn) {
     assert.strictEqual(separatorForDeletion(["Body", "1. Note"], [1]), null);
     assert.strictEqual(separatorForDeletion(["Body", "-----", "1. Note"], []), null);
   });
+  const C = load("formatting/convert.ts");
+  check("converter: paragraph boundaries merge into balanced runs", () => {
+    const pkg = (body) =>
+      '<pkg:package><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+      '<w:document xmlns:w="W"><w:body>' + body + "</w:body></w:document>" +
+      "</pkg:xmlData></pkg:part></pkg:package>";
+    const merged = C.mergeParagraphBoundaries(
+      pkg(
+        '<w:p w14:paraId="1"><w:pPr><w:jc w:val="center"/></w:pPr><w:r><w:t>one</w:t></w:r></w:p>' +
+          '<w:p w14:paraId="2"><w:pPr><w:jc w:val="left"/></w:pPr><w:r><w:t>two</w:t></w:r></w:p>'
+      )
+    );
+    assert.ok(merged.indexOf("<w:r><w:br/></w:r>") >= 0);
+    assert.strictEqual((merged.match(/<w:p[ >]/g) || []).length, 1, "one paragraph");
+    assert.strictEqual((merged.match(/<\/w:p>/g) || []).length, 1, "balanced close");
+    assert.strictEqual((merged.match(/<w:pPr>/g) || []).length, 1, "second pPr dropped");
+    assert.ok(merged.indexOf("<w:t>two</w:t>") >= 0, "text kept");
+    // Word appends a self-closing paragraph for the final paragraph mark;
+    // it is dropped instead of becoming a trailing blank line.
+    const trailing = C.mergeParagraphBoundaries(
+      pkg('<w:p><w:r><w:t>one</w:t></w:r></w:p><w:p w14:paraId="3"/>')
+    );
+    assert.strictEqual((trailing.match(/<w:br\/>/g) || []).length, 0, "no trailing break");
+    assert.strictEqual((trailing.match(/<\/w:p>/g) || []).length, 1, "balanced close");
+    // An interior empty paragraph becomes a blank line (two breaks).
+    const interior = C.mergeParagraphBoundaries(
+      pkg('<w:p><w:r><w:t>one</w:t></w:r></w:p><w:p/><w:p><w:r><w:t>two</w:t></w:r></w:p>')
+    );
+    assert.strictEqual((interior.match(/<w:br\/>/g) || []).length, 2, "blank line kept");
+    assert.strictEqual((interior.match(/<\/w:p>/g) || []).length, 1, "balanced close");
+    assert.throws(
+      () =>
+        C.mergeParagraphBoundaries(
+          pkg(
+            '<w:p><w:pPr><w:sectPr/></w:pPr><w:r><w:t>one</w:t></w:r></w:p>' +
+              '<w:p><w:r><w:t>two</w:t></w:r></w:p>'
+          )
+        ),
+      /section break/,
+      "section-crossing selection rejected"
+    );
+    assert.strictEqual(C.mergeParagraphBoundaries("<w:document/>"), null);
+  });
 }
 
 // ─── numbering ─────────────────────────────────────────────────────────────
@@ -227,6 +357,46 @@ function check(name, fn) {
     );
     assert.deepStrictEqual(plan.edits[0], { paragraphIndex: 2, before: "2.", after: "3." });
     assert.deepStrictEqual(plan.edits[1], { paragraphIndex: 3, before: "4.", after: "4." });
+  });
+  check("numbering: manual runs segment at non-manual paragraphs", () => {
+    const items = [
+      { paragraphIndex: 0, kind: "manual", prefix: "1.", level: 1 },
+      { paragraphIndex: 1, kind: "manual", prefix: "2.", level: 1 },
+      { paragraphIndex: 2, kind: "plain", text: "" },
+      { paragraphIndex: 3, kind: "manual", prefix: "3.", level: 1 },
+      { paragraphIndex: 4, kind: "plain", text: "Body prose ends the run." },
+      { paragraphIndex: 5, kind: "manual", prefix: "1.", level: 1 },
+      { paragraphIndex: 6, kind: "manual", prefix: "2.", level: 1 },
+    ];
+    const segments = N.manualSegmentMap(items);
+    assert.strictEqual(segments.get(0), segments.get(1));
+    assert.strictEqual(segments.get(1), segments.get(3));
+    assert.notStrictEqual(segments.get(3), segments.get(5));
+    assert.strictEqual(segments.get(5), segments.get(6));
+  });
+  check("numbering: repair never crosses a segment boundary", () => {
+    const items = [
+      { paragraphIndex: 0, kind: "manual", prefix: "1.", level: 1 },
+      { paragraphIndex: 1, kind: "manual", prefix: "2.", level: 1 },
+      { paragraphIndex: 2, kind: "plain", text: "Separate block follows." },
+      { paragraphIndex: 3, kind: "manual", prefix: "1.", level: 1 },
+    ];
+    const plan = N.previewRepair(
+      [{ paragraphIndex: 3, issue: "duplicate", detail: "" }],
+      items
+    );
+    assert.deepStrictEqual(plan.edits[0], { paragraphIndex: 3, before: "1.", after: "1." });
+  });
+  check("numbering: roman token inside alpha run is a style change", () => {
+    const items = [
+      { paragraphIndex: 0, kind: "manual", prefix: "(a)", level: 2 },
+      { paragraphIndex: 1, kind: "manual", prefix: "(b)", level: 2 },
+      { paragraphIndex: 2, kind: "manual", prefix: "(iv)", level: 2 },
+    ];
+    const cls = N.classifyManualSequence(items);
+    assert.strictEqual(cls.get(0).style, "alpha");
+    assert.strictEqual(cls.get(1).style, "alpha");
+    assert.strictEqual(cls.get(2).style, "roman");
   });
   check("numbering: (c) is alpha, restart untouched", () => {
     const items = [
@@ -266,6 +436,101 @@ function check(name, fn) {
   });
 }
 
+// ─── cleanup OOXML helpers ────────────────────────────────────────────────
+{
+  const R = load("formatting/removal.ts");
+  check("cleanup: break matching tolerates OOXML attribute order", () => {
+    const xml = '<w:p><w:br w:clear="all" w:type="page"/><w:br w:type="column"></w:br><w:br w:type="text"/></w:p>';
+    const page = R.stripBreaks(xml, "page");
+    const column = R.stripBreaks(page.xml, "column");
+    assert.strictEqual(page.count, 1);
+    assert.strictEqual(column.count, 1);
+    assert.ok(column.xml.indexOf('w:type="text"') >= 0);
+  });
+  check("cleanup: hidden runs respect vanish=false", () => {
+    const xml = '<w:p><w:r><w:rPr><w:vanish/></w:rPr><w:t>secret</w:t></w:r><w:r><w:rPr><w:vanish w:val="0"/></w:rPr><w:t>shown</w:t></w:r></w:p>';
+    const result = R.stripHiddenRuns(xml);
+    assert.strictEqual(result.count, 1);
+    assert.ok(result.xml.indexOf("secret") < 0);
+    assert.ok(result.xml.indexOf("shown") >= 0);
+  });
+  check("cleanup: text boxes remove pict/drawing containers", () => {
+    const xml = '<w:p><w:pict><v:shape><w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></v:shape></w:pict><w:r><w:t>keep</w:t></w:r></w:p>';
+    const result = R.stripTextBoxContainers(xml);
+    assert.strictEqual(result.count, 1);
+    assert.ok(result.xml.indexOf("box") < 0);
+    assert.ok(result.xml.indexOf("keep") >= 0);
+  });
+  check("cleanup: tabs become spaces without touching tab stops", () => {
+    const xml = '<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:tab/><w:t>A</w:t></w:r></w:p>';
+    const result = R.tabsToSpacesInOoxml(xml);
+    assert.strictEqual(result.count, 1);
+    assert.ok(result.xml.indexOf('w:pos="720"') >= 0, "tab stop kept");
+    assert.ok(result.xml.indexOf("<w:tab/>") < 0, "in-run tab replaced");
+    assert.ok(result.xml.indexOf("<w:b/>") >= 0, "run formatting kept");
+    assert.ok(result.xml.indexOf('<w:t xml:space="preserve"> </w:t>') >= 0, "space inserted");
+  });
+  check("cleanup: repeated manual line breaks collapse", () => {
+    const two = R.collapseManualLineBreaksInOoxml('<w:p><w:r><w:t>a</w:t><w:br/><w:br/><w:t>b</w:t></w:r></w:p>');
+    assert.strictEqual(two.count, 1);
+    assert.strictEqual((two.xml.match(/<w:br\/>/g) || []).length, 1);
+    const three = R.collapseManualLineBreaksInOoxml('<w:p><w:br/><w:r><w:br/></w:r><w:br/></w:p>');
+    assert.strictEqual(three.count, 2);
+    assert.strictEqual((three.xml.match(/<w:br\/>/g) || []).length, 1);
+    const spaced = R.collapseManualLineBreaksInOoxml('<w:p><w:br/><w:r><w:t> </w:t></w:r><w:br/></w:p>');
+    assert.strictEqual(spaced.count, 1);
+    const content = R.collapseManualLineBreaksInOoxml('<w:p><w:br/><w:r><w:t>x</w:t></w:r><w:br/></w:p>');
+    assert.strictEqual(content.count, 0, "visible text blocks collapse");
+    const page = R.collapseManualLineBreaksInOoxml('<w:p><w:br/><w:br w:type="page"/></w:p>');
+    assert.strictEqual(page.count, 0, "page break is not a manual break");
+  });
+  check("cleanup: drop caps and frames are separated", () => {
+    const xml = '<w:p><w:pPr><w:framePr w:dropCap="drop" w:lines="3"/><w:framePr w:x="10"/></w:pPr></w:p>';
+    const drop = R.stripDropCaps(xml);
+    assert.strictEqual(drop.count, 1);
+    assert.ok(drop.xml.indexOf("w:dropCap") < 0);
+    assert.ok(drop.xml.indexOf('<w:framePr w:x="10"/>') >= 0, "plain frame kept");
+    const frames = R.stripFrames(xml);
+    assert.strictEqual(frames.count, 1);
+    assert.ok(frames.xml.indexOf("w:dropCap") >= 0, "drop cap kept");
+    assert.ok(frames.xml.indexOf('<w:framePr w:x="10"/>') < 0, "frame removed");
+  });
+  check("cleanup: horizontal rule detection", () => {
+    const border = '<w:p><w:pPr><w:pBdr><w:bottom w:val="single"/></w:pBdr></w:pPr></w:p>';
+    assert.ok(R.isHorizontalRuleParagraph("---", "<w:p/>"));
+    assert.ok(R.isHorizontalRuleParagraph("", border));
+    assert.ok(!R.isHorizontalRuleParagraph("Heading", border), "bordered heading kept");
+    assert.ok(!R.isHorizontalRuleParagraph("", "<w:p/>"));
+  });
+  check("cleanup: body package transform handles tables and nested paragraphs", () => {
+    const body =
+      '<w:body><w:p><w:r><w:t>one</w:t></w:r></w:p>' +
+      '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>' +
+      '<w:p><w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>box</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r></w:p>' +
+      "</w:body>";
+    const pkg =
+      '<pkg:package><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+      '<w:document xmlns:w="W">' + body + "</w:document>" +
+      "</pkg:xmlData></pkg:part></pkg:package>";
+    const transform = (fragment) => {
+      const hits = (fragment.match(/<w:t>/g) || []).length;
+      return {
+        xml: fragment.replace(/<w:t>([^<]*)<\/w:t>/g, (_, text) => "<w:t>" + text.toUpperCase() + "</w:t>"),
+        count: hits,
+      };
+    };
+    const result = R.transformBodyPackage(pkg, transform);
+    assert.strictEqual(result.count, 3);
+    assert.ok(result.xml.indexOf("<w:t>ONE</w:t>") >= 0);
+    assert.ok(result.xml.indexOf("<w:t>CELL</w:t>") >= 0);
+    assert.ok(result.xml.indexOf("<w:t>BOX</w:t>") >= 0);
+    const opens = (result.xml.match(/<w:p[\s>]/g) || []).length;
+    const closes = (result.xml.match(/<\/w:p>/g) || []).length;
+    assert.strictEqual(opens, closes, "paragraphs stay balanced");
+    assert.strictEqual(R.transformBodyPackage(pkg, () => ({ xml: "", count: 0 })).xml, pkg, "no-op returns package");
+  });
+}
+
 // ─── text helpers ──────────────────────────────────────────────────────────
 {
   const T = load("formatting/text.ts");
@@ -279,6 +544,45 @@ function check(name, fn) {
     const closes = (r.xml.match(/<\/w:r>/g) || []).length;
     assert.strictEqual(opens, closes, "balanced runs");
   });
+  check("text: ordinal split preserves spaces without xml:space", () => {
+    const xml = '<w:p><w:r><w:t>1st  2nd  3rd</w:t></w:r></w:p>';
+    const r = T.superscriptOrdinalsInOoxml(xml);
+    assert.strictEqual(r.changed, 3);
+    assert.ok(/<w:t xml:space="preserve">  2/.test(r.xml), "space kept: " + r.xml);
+    const flat = r.xml.replace(/<[^>]+>/g, "");
+    assert.strictEqual(flat, "1st  2nd  3rd");
+  });
+  check("text: paragraph fragment extraction", () => {
+    const pkg =
+      '<?xml version="1.0"?><pkg:package xmlns:pkg="P">' +
+      '<pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+      '<w:document xmlns:w="W" xmlns:w14="W14"><w:body>' +
+      '<w:p w14:paraId="1"><w:r><w:t>Hello</w:t></w:r></w:p>' +
+      '<w:sectPr/></w:body></w:document>' +
+      "</pkg:xmlData></pkg:part>" +
+      '<pkg:part pkg:name="/word/footnotes.xml"><pkg:xmlData>' +
+      '<w:footnotes xmlns:w="W"><w:footnote><w:p><w:r><w:t>note</w:t></w:r></w:p></w:footnote></w:footnotes>' +
+      "</pkg:xmlData></pkg:part></pkg:package>";
+    const frag = T.extractParagraphFragment(pkg);
+    assert.ok(frag.startsWith("<w:p "), "fragment starts at paragraph: " + frag);
+    assert.ok(frag.indexOf('xmlns:w="W"') >= 0, "w namespace copied");
+    assert.ok(frag.indexOf('xmlns:w14="W14"') >= 0, "w14 namespace copied");
+    assert.ok(frag.indexOf("<w:t>Hello</w:t>") >= 0, "paragraph text kept");
+    assert.ok(frag.indexOf("note") < 0, "other parts excluded");
+    assert.ok(frag.indexOf("sectPr") < 0, "section properties excluded");
+    assert.ok(frag.endsWith("</w:p>"), "fragment ends at paragraph");
+    const rebuilt = T.replaceBodyParagraph(pkg, frag);
+    assert.ok(rebuilt.indexOf("<w:t>Hello</w:t>") >= 0, "paragraph kept in package");
+    assert.ok(rebuilt.indexOf("note") >= 0, "other parts kept");
+    assert.ok(rebuilt.indexOf("<w:sectPr/>") >= 0, "section properties kept");
+    assert.strictEqual((rebuilt.match(/<w:t>Hello<\/w:t>/g) || []).length, 1, "no duplicate paragraph");
+    const empty = T.extractParagraphFragment(
+      '<pkg:package><pkg:part pkg:name="/word/document.xml"><pkg:xmlData>' +
+        '<w:document xmlns:w="W"><w:body><w:p/></w:body></w:document>' +
+        "</pkg:xmlData></pkg:part></pkg:package>"
+    );
+    assert.strictEqual(empty, '<w:p xmlns:w="W"/>');
+  });
   check("text: rewrite preserves formatting", () => {
     const xml = '<w:p><w:pPr/><w:r><w:rPr><w:b/></w:rPr><w:t>Bold lead</w:t></w:r><w:r><w:t> and plain tail</w:t></w:r></w:p>';
     const out = T.rewriteTextPreservingRuns(xml, "Bold lead and plain tail", "BOLD LEAD AND PLAIN TAIL");
@@ -287,6 +591,8 @@ function check(name, fn) {
     const xml2 = '<w:p><w:pPr/><w:r><w:rPr><w:i/></w:rPr><w:t>a   </w:t></w:r><w:r><w:t>b</w:t></w:r></w:p>';
     const out2 = T.rewriteTextPreservingRuns(xml2, "a   b", "a b");
     assert.ok(out2 && out2.indexOf("a </w:t>") >= 0, "collapse exact: " + out2);
+    const out3 = T.rewriteTextPreservingRuns(xml2, "a   b\r", "a b\r");
+    assert.ok(out3 && out3.indexOf("a </w:t>") >= 0 && out3.indexOf("\r") === -1, "paragraph mark stripped: " + out3);
     assert.strictEqual(T.rewriteTextPreservingRuns(xml, "different", "DIFFERENT"), null, "mismatch null");
   });
 }

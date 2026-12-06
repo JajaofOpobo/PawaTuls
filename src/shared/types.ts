@@ -193,6 +193,7 @@ export interface NumberedParagraph {
   paragraphIndex: number;
   kind: NumberingKind;
   prefix?: string;    // typed prefix text for "manual"
+  text?: string;      // paragraph text (used to segment manual runs)
   listId?: number;    // native list id when detectable
   level?: number;     // nesting level when detectable
 }

@@ -820,7 +820,7 @@
         <bt:String id="PT.B.Breaks.PageBreaks.Tip" DefaultValue="Remove all page breaks." />
         <bt:String id="PT.B.Breaks.SectionBreaks.Tip" DefaultValue="Remove section breaks (sections merge)." />
         <bt:String id="PT.B.Cleanup.DropCaps.Tip" DefaultValue="Remove drop caps." />
-        <bt:String id="PT.B.Cleanup.EmptyLines.Tip" DefaultValue="Collapse repeated manual line breaks." />
+        <bt:String id="PT.B.Cleanup.EmptyLines.Tip" DefaultValue="Collapse consecutive manual line breaks; use Empty Paras to remove blank paragraphs." />
         <bt:String id="PT.B.Cleanup.EmptyParas.Tip" DefaultValue="Remove empty paragraphs." />
         <bt:String id="PT.B.Cleanup.ExtraSpacing.Tip" DefaultValue="Clamp spacing above 12pt to 6pt." />
         <bt:String id="PT.B.Cleanup.Frames.Tip" DefaultValue="Remove frames." />

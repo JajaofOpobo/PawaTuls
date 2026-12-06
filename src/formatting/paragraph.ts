@@ -11,6 +11,28 @@ import {
   safeWordRun,
 } from "../shared/wordUtils";
 
+/**
+ * Paragraph.getOoxml() returns a flat OPC package. The requested paragraph is
+ * the first <w:p> in the package's document body; headers/footers/notes follow
+ * in other parts. Extract just that paragraph so structural checks do not see
+ * unrelated breaks or the document's trailing sectPr.
+ */
+function firstBodyParagraph(xml: string): string {
+  const docPart = xml.indexOf('pkg:name="/word/document.xml"');
+  const body = xml.indexOf("<w:body", docPart >= 0 ? docPart : 0);
+  if (body < 0) return "";
+  const re = /<w:p(?=[\s/>])/g;
+  re.lastIndex = body;
+  const match = re.exec(xml);
+  if (!match) return "";
+  const start = match.index;
+  const openEnd = xml.indexOf(">", start);
+  if (openEnd < 0) return "";
+  if (xml.charAt(openEnd - 1) === "/") return xml.slice(start, openEnd + 1);
+  const close = xml.indexOf("</w:p>", openEnd);
+  return close < 0 ? xml.slice(start) : xml.slice(start, close + 6);
+}
+
 export function mapAlignment(
   alignment: NonNullable<ParagraphOptions["alignment"]>
 ): Word.Alignment {
@@ -111,23 +133,39 @@ export async function removeEmptyParagraphs(): Promise<{ data?: number; error?: 
     // that terminate table cells — check table membership before deleting.
     // R4 (plan Appendix D): also skip empty paragraphs carrying bookmarks,
     // fields, or section breaks — their text is empty but they are structural.
+    // A paragraph can also look empty while holding a manual page/line break,
+    // anchored drawing, tab, note reference, or content control. Deleting those
+    // would remove visible/structural content (and anchored drawings can throw).
     const empties = paragraphs.items.filter((para) => para.text.trim() === "");
     const tableChecks = empties.map((para) => {
       const t = para.parentTableOrNullObject;
       context.load(t);
       return t;
     });
-    const ooxmlChecks = empties.map((para) => para.getOoxml());
     await context.sync();
-    const PROTECTED = /<w:bookmarkStart[\s>]|<w:fldChar[\s>]|<w:instrText[\s>]|<w:sectPr[\s>]/;
-    let deleted = 0;
-    for (let i = empties.length - 1; i >= 0; i--) {
-      if (tableChecks[i].isNullObject && !PROTECTED.test(ooxmlChecks[i].value)) {
-        empties[i].delete();
-        deleted++;
+    const bodyIndexes: number[] = [];
+    for (let i = 0; i < empties.length; i++) {
+      if (tableChecks[i].isNullObject) bodyIndexes.push(i);
+    }
+    // A paragraph whose text is only a page/line break or tabs is not empty:
+    // trim() hides those control characters, so test the raw text first.
+    const ooxmlIndexes = bodyIndexes.filter(
+      (i) => !/[\f\v\t]/.test(empties[i].text.replace(/\r$/, ""))
+    );
+    const ooxmlChecks = ooxmlIndexes.map((i) => empties[i].getOoxml());
+    await context.sync();
+    const PROTECTED =
+      /<w:bookmarkStart[\s>]|<w:fldChar[\s>]|<w:instrText[\s>]|<w:sectPr[\s>]|<w:br[\s/>]|<w:drawing[\s>]|<w:pict[\s>]|<w:object[\s>]|<w:tab[\s/>]|<w:footnoteReference[\s>]|<w:endnoteReference[\s>]|<w:commentReference[\s>]|<w:sdt[\s>]|<w:contentPart[\s>]|<w:txbxContent[\s>]/;
+    const candidates: number[] = [];
+    for (let j = 0; j < ooxmlIndexes.length; j++) {
+      if (!PROTECTED.test(firstBodyParagraph(ooxmlChecks[j].value))) {
+        candidates.push(ooxmlIndexes[j]);
       }
     }
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      empties[candidates[i]].delete();
+    }
     await context.sync();
-    return deleted;
+    return candidates.length;
   });
 }

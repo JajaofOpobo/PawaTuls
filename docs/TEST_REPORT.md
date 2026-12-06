@@ -3,8 +3,9 @@
 Word build/bitness: recorded at manual-test time below.
 `tsc --noEmit`: clean (per-commit; use `node --max-old-space-size=8192` prefix —
 default-heap tsc OOMs on the office-js typings in this shell).
-`npm test`: 23 suites pass (tests/smoke.js, real assertions over transpiled
-pure modules — citations, matcher, converter helpers, numbering, profiles,
+`npm test`: 47 suites pass (tests/smoke.js, real assertions over transpiled
+pure modules — citations, matcher, scanner grouping/blocks, endnote
+numbering, cleanup transforms, converter helpers, numbering, profiles,
 ordinal + run-preserving rewrites).
 `npm run lint`: clean (flat `eslint.config.js`; v9 ignores `.eslintrc.json`).
 `npm run build`: green via `npm.cmd` (the `npm.ps1` shim flakes with
@@ -108,3 +109,84 @@ and the full fixture checklist above.
 
 Integrity (every destructive test): unrelated text/styles/lists/notes/fields/
 hyperlinks/tracked changes unchanged; semantic diff, never raw-ZIP equality.
+
+### Full functionality pass on stress and augmented fixtures (2026-12-06)
+
+Scope: every ribbon command and task-pane workflow **except legal formatting and
+Court Profiles** (suspended by instruction). Originals were never opened; every
+run used a fresh copy. Harness: Word 16.01 desktop, ribbon driven by UI
+Automation, results inspected/saved through Word COM, task pane driven over
+WebView2 CDP (port 9222), dev server `https://localhost:3000`.
+
+Base fixture `docs/Word_Toolkit_15_Page_Stress_Test.docx`: 215 body paragraphs
+(277 with table cells), 2 tables, 1 footnote, 14 page breaks, 2 manual line
+breaks, 1 section, 2 inline drawings, 2 hyperlinks, 1 bookmark, 3 superscripts,
+17 empty paragraphs, 8 tabs in one paragraph.
+
+| Area | Command | Verified result |
+|---|---|---|
+| Select | Tables / Empty Paras / Headings / Short Paras / Pictures | correct counts (2 / 17 / headings / short / 2) |
+| Cleanup | Empty Paragraphs | 215 → 212 body paragraphs; empties 17 → 14 |
+| Cleanup | Ordinals | 233 suffixes added; text unchanged |
+| Cleanup | Collapse Spaces | 30 → 0 repeated spaces; 31 run-preserving patches |
+| Cleanup | Tabs to Spaces | 8 tabs → 0; 19,826 characters |
+| Breaks | Page Breaks / All Breaks | 14 page breaks removed, content preserved |
+| Breaks | Breaks to Paras / Paras to Breaks | 215 → 217 / 215 → 211 (4 merges) |
+| Objects | Hyperlinks / Pictures / Images | 2 → 0 / 2 → 0 / 50–150% applied |
+| Tables | Extra Spacing / Empty Rows / Remove Tables | correct counts; unrelated content preserved |
+| References | Remove Notes / Remove Endnotes / Bookmarks / Comments | correct counts; remaining notes and refs preserved |
+| Footnotes | Scan Document (stress fixture) | 88 matches, 2 unmatched, 1 orphaned, 1 existing |
+| Footnotes | Convert Selected | 3 footnotes; instruction paragraph stayed in body; 212 paragraphs, 2 tables, 2 drawings, 2 hyperlinks, 4 footnote refs after save |
+| Numbering | Audit / Preview / Apply | 4 native, 28 manual; issues 90/91/92/95/96/154/270/271; preview edited only 90/91/154/270/271; apply repaired 5; saved body changed only at 60/124/208 (`2.`→`3.`) |
+| Manage Notes | Remove Footnotes / Remove Endnotes / Endnotes → Text | 4 removed with refs 0 and structure intact; 1 endnote removed with footnote ref kept; `[1].` plus `1. Genuine endnote text.` written |
+
+No-match commands (Empty Lines, Hidden Text, Drop Caps, Frames, Horiz Lines,
+Text Boxes, Controls, Column Breaks, Section Breaks) made no false changes on
+the base fixture.
+
+Augmented fixture (39 paragraphs, 4 sections, 2 comments, 2 hidden runs, drop
+cap + frame, `pBdr` rule, 6 breaks, content control, text box, field, footnote,
+endnote, table), one fresh Word session per case:
+
+| Command | Expected | Observed |
+|---|---|---|
+| Empty Lines | remove 2 manual breaks, keep page/column | `br` 6 → 4, page 1, column 1 |
+| Hidden Text | remove 2 vanish runs | `vanish` 2 → 0, text gone |
+| Drop Caps | remove drop-cap frame | frames 2 → 1, `dropCap` 1 → 0, letter kept |
+| Frames | remove regular frame | frames 2 → 1, drop cap kept |
+| Horiz Lines | remove 2 rule paragraphs | 39 → 37, `pBdr` 1 → 0 |
+| Text Boxes | remove text box and content | `txbx` 1 → 0, text gone |
+| Controls | unwrap control, keep text | `sdt` 1 → 0, CONTROL-TEXT kept; Word re-serialized the DATE field (`fldSimple` → complex), result text kept |
+| Column Breaks | remove column break, keep page break | column 1 → 0, page 1 |
+| Section Breaks | merge 4 sections | 4 → 1 |
+| All Breaks | remove page/column/sections, keep manual | sections 1, page 0, column 0, `br` 4 |
+| Comments | remove 2 comments | 2 → 0, anchored text kept |
+| Fields to Text | unlink field, keep result | `fldSimple`/`fldChar` 0, "Field value" kept |
+
+Fixes made during the pass:
+
+- `rewriteTextPreservingRuns` no longer injects Word's trailing paragraph mark
+  (regression test added).
+- Missing `context.sync()` before reading `paragraphs.items` in Collapse
+  Spaces, Ordinals, and numbering repair.
+- Numbering repair is segmented by contiguous manual runs; blank paragraphs do
+  not split a segment, body text does, and repairs never cross a boundary.
+- Document-scope OOXML rewrites use one body-package round-trip; selection scope
+  batches paragraphs. Table-cell borders are preserved and header/footer
+  breaks are no longer counted.
+- Scanner: multi-run superscript digits are grouped only when text-adjacent;
+  markers inside detected blocks are excluded; loose block starters require a
+  separator or user-selected area; continuation merging is conservative;
+  parenthetical year ranges are ignored; year-led law-report citations are
+  neither blocks nor markers (`[2020] 15 NWLR…`).
+- Endnotes → Text reads numbering from body `endnotePr` instead of the note
+  item index.
+- Confirm-gated commands show a result dialog; headless commands stay silent.
+
+Re-scan `decompilation/fixtures/footnotes-test.docx`: 4 matches (1, 12, 4, 5),
+unmatched marker 7 only, orphaned block 9 only, 0 existing notes; citation line
+capped at medium; systems Academic Bracket (2) and Nigerian Law Reports (1).
+Stress-fixture scan was unchanged at 88/2/1/1 after the scanner changes.
+
+Automated: `npm.cmd test` 47 suites pass, `tsc --noEmit` clean, `eslint src`
+clean, `npm run build` green, manifest valid.

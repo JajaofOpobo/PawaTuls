@@ -10,6 +10,153 @@
  */
 import { getSelectionOrThrow, getSelectionParagraphsOrThrow, safeWordRun } from "../shared/wordUtils";
 
+/**
+ * Paragraph.getOoxml() returns a flat OPC package whose /word/document.xml part
+ * contains exactly the requested paragraph. Inserting the whole ~380 KB package
+ * for every paragraph is slow and eventually trips Word's staleness checks.
+ * Extract just the <w:p> fragment and make it self-contained by copying the
+ * document element's namespace declarations onto it.
+ */
+export function extractParagraphFragment(xml: string): string | null {
+  const docPart = Math.max(
+    xml.indexOf('pkg:name="/word/document.xml"'),
+    xml.indexOf("pkg:name='/word/document.xml'")
+  );
+  let searchFrom = 0;
+  if (docPart >= 0) {
+    searchFrom = xml.indexOf("<w:body", docPart);
+    if (searchFrom < 0) return null;
+  }
+  const pRe = /<w:p(?=[\s/>])/g;
+  pRe.lastIndex = searchFrom;
+  const pMatch = pRe.exec(xml);
+  if (!pMatch) return null;
+  const start = pMatch.index;
+  const openEnd = xml.indexOf(">", start);
+  if (openEnd < 0) return null;
+  let end: number;
+  if (xml.charAt(openEnd - 1) === "/") {
+    end = openEnd + 1;
+  } else {
+    const close = xml.indexOf("</w:p>", openEnd);
+    if (close < 0) return null;
+    end = close + 6;
+  }
+  let fragment = xml.slice(start, end);
+
+  if (docPart >= 0) {
+    const docOpen = xml.lastIndexOf("<w:document", searchFrom);
+    if (docOpen >= 0) {
+      const docTagEnd = xml.indexOf(">", docOpen);
+      const docTag = xml.slice(docOpen, docTagEnd + 1);
+      const existing = new Set(
+        (fragment.match(/xmlns(?::[A-Za-z0-9_.-]+)?=/g) ?? []).map((a) => a.slice(0, -1))
+      );
+      const missing: string[] = [];
+      const nsRe = /xmlns(?::[A-Za-z0-9_.-]+)?="[^"]*"/g;
+      let ns: RegExpExecArray | null;
+      while ((ns = nsRe.exec(docTag)) !== null) {
+        const name = ns[0].slice(0, ns[0].indexOf("="));
+        if (!existing.has(name)) missing.push(ns[0]);
+      }
+      if (missing.length > 0) {
+        const at = xml.charAt(openEnd - 1) === "/" ? openEnd - 1 - start : openEnd - start;
+        fragment = `${fragment.slice(0, at)} ${missing.join(" ")}${fragment.slice(at)}`;
+      }
+    }
+  }
+  return fragment;
+}
+
+/** Replace the first <w:p> in the package's document body with `fragment`. */
+export function replaceBodyParagraph(packageXml: string, fragment: string): string | null {
+  const docPart = Math.max(
+    packageXml.indexOf('pkg:name="/word/document.xml"'),
+    packageXml.indexOf("pkg:name='/word/document.xml'")
+  );
+  const body = packageXml.indexOf("<w:body", docPart >= 0 ? docPart : 0);
+  if (body < 0) return null;
+  const pRe = /<w:p(?=[\s/>])/g;
+  pRe.lastIndex = body;
+  const pMatch = pRe.exec(packageXml);
+  if (!pMatch) return null;
+  const start = pMatch.index;
+  const openEnd = packageXml.indexOf(">", start);
+  if (openEnd < 0) return null;
+  let end: number;
+  if (packageXml.charAt(openEnd - 1) === "/") {
+    end = openEnd + 1;
+  } else {
+    const close = packageXml.indexOf("</w:p>", openEnd);
+    if (close < 0) return null;
+    end = close + 6;
+  }
+  return packageXml.slice(0, start) + fragment + packageXml.slice(end);
+}
+
+export interface ParagraphPatch {
+  index: number;
+  /** Self-contained <w:p> fragment, or null to fall back to plain text. */
+  xml: string | null;
+  next: string;
+  text: string;
+}
+
+/**
+ * Apply paragraph patches in small batches, re-acquiring the paragraph
+ * collection before each batch (OOXML inserts bump the document revision and
+ * stale paragraph proxies fail with "data is not current"). A failed batch is
+ * retried one paragraph at a time so one bad paragraph cannot block the rest.
+ */
+export async function applyParagraphPatches(
+  context: Word.RequestContext,
+  scope: "selection" | "document",
+  patches: ParagraphPatch[]
+): Promise<{ index: number; error: string }[]> {
+  const failed: { index: number; error: string }[] = [];
+  const acquire = (): Word.ParagraphCollection =>
+    scope === "selection"
+      ? context.document.getSelection().paragraphs
+      : context.document.body.paragraphs;
+  const BATCH = 10;
+  const applyOne = (para: Word.Paragraph, patch: ParagraphPatch): void => {
+    if (patch.xml !== null) {
+      para.insertOoxml(patch.xml, Word.InsertLocation.replace);
+    } else {
+      // Round-trip mismatch (e.g. field codes inside runs): legacy path.
+      para.insertText(patch.next, Word.InsertLocation.replace);
+    }
+  };
+  for (let start = 0; start < patches.length; start += BATCH) {
+    const batch = patches.slice(start, start + BATCH);
+    try {
+      const fresh = acquire();
+      fresh.load("text");
+      await context.sync();
+      for (const patch of batch) {
+        applyOne(fresh.items[patch.index], patch);
+      }
+      await context.sync();
+    } catch {
+      for (const patch of batch) {
+        try {
+          const fresh = acquire();
+          fresh.load("text");
+          await context.sync();
+          applyOne(fresh.items[patch.index], patch);
+          await context.sync();
+        } catch (err) {
+          failed.push({
+            index: patch.index,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+  }
+  return failed;
+}
+
 export async function collapseMultipleSpaces(): Promise<{ error?: string }> {
   return rewriteSelectionText((text) => {
     const next = text.replace(/ {2,}/g, " ");
@@ -59,7 +206,13 @@ export function rewriteTextPreservingRuns(
     segs.push({ start: m.index, end: m.index + m[0].length, attrs: m[1], text: decodeXmlEntities(m[2]) });
   }
   const flat = segs.map((s) => s.text).join("");
-  const source = oldText.endsWith("\r") ? oldText.substring(0, oldText.length - 1) : oldText;
+  // Word's Paragraph.text appends the paragraph mark ("\r"), which is not part
+  // of any <w:t>; strip it from both sides or the CR is injected into the XML
+  // and insertOoxml rejects the whole paragraph.
+  const stripParagraphMark = (text: string): string =>
+    text.endsWith("\r") ? text.substring(0, text.length - 1) : text;
+  const source = stripParagraphMark(oldText);
+  const target = stripParagraphMark(newText);
   if (flat !== source) {
     return null;
   }
@@ -71,9 +224,9 @@ export function rewriteTextPreservingRuns(
     }
   });
   const owners: number[] = [];
-  if (newText.length === flat.length) {
+  if (target.length === flat.length) {
     // Positional (case changes): char i keeps run i's formatting exactly.
-    for (let i = 0; i < newText.length; i++) {
+    for (let i = 0; i < target.length; i++) {
       owners.push(runOfChar[i]);
     }
   } else {
@@ -81,28 +234,28 @@ export function rewriteTextPreservingRuns(
     // insertions (e.g. ß → SS) inherit the current run.
     let oi = 0;
     let ni = 0;
-    while (ni < newText.length && oi < flat.length) {
-      if (flat[oi] === newText[ni]) {
+    while (ni < target.length && oi < flat.length) {
+      if (flat[oi] === target[ni]) {
         owners.push(runOfChar[oi]);
         oi++;
         ni++;
-      } else if (newText.length > flat.length) {
+      } else if (target.length > flat.length) {
         owners.push(runOfChar[Math.min(oi, runOfChar.length - 1)]);
         ni++;
       } else {
         oi++;
       }
     }
-    while (ni < newText.length) {
+    while (ni < target.length) {
       owners.push(runOfChar.length > 0 ? runOfChar[runOfChar.length - 1] : 0);
       ni++;
     }
   }
-  if (owners.length !== newText.length) {
+  if (owners.length !== target.length) {
     return null;
   }
   const perRun: string[] = segs.map(() => "");
-  newText.split("").forEach((ch, idx) => {
+  target.split("").forEach((ch, idx) => {
     perRun[owners[idx]] += ch;
   });
   let out = "";
@@ -122,23 +275,46 @@ async function rewriteSelectionText(
   return safeWordRun(async (context) => {
     const selection = await getSelectionOrThrow(context);
     const paragraphs = selection.paragraphs;
-    paragraphs.load("text");
-    const ooxmls = paragraphs.items.map((p) => p.getOoxml());
+    paragraphs.load("items/text");
     await context.sync();
+
+    // Only pull OOXML for paragraphs that actually change. Requesting the
+    // whole document's XML in one batch can exceed Word's payload limit
+    // (GeneralException) and is wasted work for untouched paragraphs.
+    const candidates: { index: number; text: string; next: string }[] = [];
     for (let i = 0; i < paragraphs.items.length; i++) {
-      const next = transform(paragraphs.items[i].text);
-      if (next === null) {
-        continue;
-      }
-      const patched = rewriteTextPreservingRuns(ooxmls[i].value, paragraphs.items[i].text, next);
-      if (patched !== null) {
-        paragraphs.items[i].insertOoxml(patched, Word.InsertLocation.replace);
-      } else {
-        // Round-trip mismatch (e.g. field codes inside runs): legacy path.
-        paragraphs.items[i].insertText(next, Word.InsertLocation.replace);
+      const text = paragraphs.items[i].text;
+      const next = transform(text);
+      if (next !== null) {
+        candidates.push({ index: i, text, next });
       }
     }
+    if (candidates.length === 0) {
+      return;
+    }
+    const ooxmls = candidates.map((c) => paragraphs.items[c.index].getOoxml());
     await context.sync();
+
+    const patches: ParagraphPatch[] = [];
+    for (let k = 0; k < candidates.length; k++) {
+      const { index, text, next } = candidates[k];
+      // Patch only the requested paragraph fragment, then splice it back into
+      // the package. Patching the raw package would also touch <w:t> nodes in
+      // footnotes/styles, and inserting a bare fragment is rejected by Word.
+      const pkg = ooxmls[k].value;
+      const fragment = extractParagraphFragment(pkg);
+      const patched = fragment === null ? null : rewriteTextPreservingRuns(fragment, text, next);
+      const xml = patched === null ? null : replaceBodyParagraph(pkg, patched);
+      patches.push({ index, xml, next, text });
+    }
+    const failed = await applyParagraphPatches(context, "selection", patches);
+    if (failed.length > 0) {
+      const details = failed.map((f) => {
+        const patch = patches.find((p) => p.index === f.index);
+        return `#${f.index} ${f.error} :: ${patch ? patch.text.slice(0, 60) : ""}`;
+      });
+      throw new Error(`Collapse failed for ${failed.length} paragraph(s): ${details.join(" | ")}`);
+    }
   });
 }
 
@@ -172,16 +348,21 @@ export function superscriptOrdinalsInOoxml(xml: string): { xml: string; changed:
         .substring(runStart >= 0 ? runStart : 0, offset)
         .match(/<w:rPr>[\s\S]*?<\/w:rPr>/);
       const rpr = rprMatch ? rprMatch[0] : "";
+      // Splitting a run leaves the continuation starting with the spaces after
+      // the suffix. Without xml:space="preserve" Word trims them on insert.
+      const preserveAttrs = /\bxml:space\s*=/.test(attrs)
+        ? attrs
+        : `${attrs} xml:space="preserve"`;
       const replaced = text.replace(/\b(\d+)(st|nd|rd|th)\b/g, (_, digits: string, suffix: string) => {
         changed++;
         return (
           `${digits}</w:t></w:r>` +
           `<w:r><w:rPr><w:vertAlign w:val="superscript"/></w:rPr>` +
-          `<w:t${attrs}>${suffix}</w:t></w:r>` +
-          `<w:r>${rpr}<w:t${attrs}>`
+          `<w:t${preserveAttrs}>${suffix}</w:t></w:r>` +
+          `<w:r>${rpr}<w:t${preserveAttrs}>`
         );
       });
-      return replaced === text ? full : `<w:t${attrs}>${replaced}</w:t>`;
+      return replaced === text ? full : `<w:t${preserveAttrs}>${replaced}</w:t>`;
     }
   );
   return { xml: out, changed };
@@ -195,24 +376,54 @@ export async function superscriptOrdinals(
       applyTo === "selection"
         ? await getSelectionParagraphsOrThrow(context)
         : context.document.body.paragraphs;
-    paragraphs.load("text");
-    const ooxmls = paragraphs.items.map((p) => p.getOoxml());
+    paragraphs.load("items/text");
     await context.sync();
-    let changed = 0;
-    let skipped = 0;
+
+    // Fetch OOXML only for paragraphs containing ordinal candidates; a
+    // whole-document getOoxml batch can exceed Word's payload limit.
+    const candidates: { index: number; count: number }[] = [];
     for (let i = 0; i < paragraphs.items.length; i++) {
-      const candidates = paragraphs.items[i].text.match(/\b\d+(?:st|nd|rd|th)\b/g) ?? [];
-      if (candidates.length === 0) {
-        continue;
+      const matches = paragraphs.items[i].text.match(/\b\d+(?:st|nd|rd|th)\b/g) ?? [];
+      if (matches.length > 0) {
+        candidates.push({ index: i, count: matches.length });
       }
-      const patched = superscriptOrdinalsInOoxml(ooxmls[i].value);
-      if (patched.changed > 0) {
-        paragraphs.items[i].insertOoxml(patched.xml, Word.InsertLocation.replace);
-      }
-      changed += patched.changed;
-      skipped += candidates.length - patched.changed;
     }
+    if (candidates.length === 0) {
+      return { changed: 0, skipped: 0 };
+    }
+    const ooxmls = candidates.map((c) => paragraphs.items[c.index].getOoxml());
     await context.sync();
+
+    const planned: { index: number; count: number; changed: number; xml: string }[] = [];
+    let skipped = 0;
+    for (let k = 0; k < candidates.length; k++) {
+      const { index, count } = candidates[k];
+      const pkg = ooxmls[k].value;
+      const fragment = extractParagraphFragment(pkg);
+      const patched = fragment === null ? null : superscriptOrdinalsInOoxml(fragment);
+      const xml =
+        patched !== null && patched.changed > 0 ? replaceBodyParagraph(pkg, patched.xml) : null;
+      if (patched !== null && xml !== null) {
+        planned.push({ index, count, changed: patched.changed, xml });
+        skipped += count - patched.changed;
+      } else {
+        skipped += count;
+      }
+    }
+    const failed = await applyParagraphPatches(
+      context,
+      applyTo,
+      planned.map((p) => ({ index: p.index, xml: p.xml, next: "", text: "" }))
+    );
+    const failedIndexes = new Set(failed.map((f) => f.index));
+    let changed = 0;
+    for (const p of planned) {
+      if (failedIndexes.has(p.index)) {
+        skipped += p.count;
+      } else {
+        changed += p.changed;
+      }
+    }
     return { changed, skipped };
   });
 }

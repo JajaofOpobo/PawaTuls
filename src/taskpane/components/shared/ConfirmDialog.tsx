@@ -61,7 +61,7 @@ export function useConfirm(): {
     >
       <DialogSurface className={`pt-confirm pt-confirm--${tone}`}>
         <DialogBody>
-          <DialogTitle>
+          <DialogTitle className="pt-confirm-title">
             {tone === "danger" && (
               <span className="pt-confirm-icon" aria-hidden="true">
                 <WarningRegular />
@@ -69,7 +69,12 @@ export function useConfirm(): {
             )}
             {options.title ?? "Confirm change"}
           </DialogTitle>
-          <DialogContent>{message}</DialogContent>
+          <DialogContent className="pt-confirm-content">{message}</DialogContent>
+          {tone === "danger" && (
+            <div className="pt-confirm-note">
+              Review the document selection before continuing. This action may change its content.
+            </div>
+          )}
           <DialogActions>
             <Button appearance="secondary" onClick={() => close(false)}>
               Cancel
